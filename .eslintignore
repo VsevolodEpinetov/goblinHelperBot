@@ -6,3 +6,5 @@ seeds
 locales
 docs
 src/core/i18n-keys.generated.ts
+admin-public/
+web-public/

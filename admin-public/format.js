@@ -1,0 +1,65 @@
+import { html, number } from './ops.js';
+
+const MONTHS = ['январь', 'февраль', 'март', 'апрель', 'май', 'июнь', 'июль', 'август', 'сентябрь', 'октябрь', 'ноябрь', 'декабрь'];
+
+export const DATE = new Intl.DateTimeFormat('ru-RU', { day: 'numeric', month: 'long', year: 'numeric' });
+
+export const params = () => new URLSearchParams(location.search);
+export const capital = (text) => text.charAt(0).toUpperCase() + text.slice(1);
+
+export function periodLabel(period) {
+  const [year, month] = period.split('_');
+  return `${MONTHS[Number(month) - 1]} ${year}`;
+}
+
+export function periodShift(period, months) {
+  const [year, month] = period.split('_').map(Number);
+  const date = new Date(Date.UTC(year, month - 1 + months, 1));
+  return `${date.getUTCFullYear()}_${String(date.getUTCMonth() + 1).padStart(2, '0')}`;
+}
+
+export const tierLabel = (tier) => ({ regular: 'обычный', plus: 'расширенный' })[tier] ?? tier;
+export const rub = (amount) => `${number(amount)} ₽`;
+export const money = (amount, currency) =>
+  currency === 'RUB' ? rub(amount) : currency === 'XTR' ? `${number(amount)} ★` : `${number(amount)} ${currency}`;
+export const sourceLabel = (source) => ({ stars: 'звёзды', sbp: 'СБП', manual: 'вручную' })[source] ?? source;
+
+export function userCell(person, sub) {
+  return html`<div class="ops-cell">
+    <div class="strong ops-ellipsis">${person.name}</div>
+    <div class="ops-sub ops-ellipsis">${sub ?? (person.username ? `@${person.username}` : `id ${person.id}`)}</div>
+  </div>`;
+}
+
+export const ROLE_LABELS = {
+  super: 'Глава совета',
+  adminPlus: 'Старший совета',
+  admin: 'Совет',
+  adminPolls: 'Ведущий опросов',
+  adminKs: 'Хранитель кикстартеров',
+  polls: 'Голосует в опросах',
+  friend: 'Друг логова',
+  goblin: 'Гоблин',
+  preapproved: 'Одобрен, не платил',
+  pending: 'Ждёт решения по заявке',
+  rejected: 'Заявка отклонена',
+  prereg: 'Предрегистрация',
+  alumni: 'Бывший участник',
+  departed: 'Ушёл',
+  protector: 'Защитник',
+  banned: 'Заблокирован',
+  selfbanned: 'Заблокировал бота',
+  selfBanned: 'Заблокировал бота',
+  newbie: 'Новичок',
+  user: 'Пользователь',
+  regular: 'Обычный',
+  plus: 'Расширенный',
+};
+
+export const ROLE_RANK = { super: 3, adminPlus: 2, admin: 1 };
+export const COUNCIL_ROLES = ['admin', 'adminPlus', 'super'];
+
+/** То же, что GRANTABLE_ROLES в боте: состояния, которые ставят сами флоу, руками не выдаются. */
+export const GRANTABLE_ROLES = ['goblin', 'preapproved', 'friend', 'polls', 'adminPolls', 'adminKs', 'alumni', 'admin', 'adminPlus'];
+
+export const TROPHY_TITLES = { sbp_payment: 'Право на СБП', years_of_service: 'Старожил' };

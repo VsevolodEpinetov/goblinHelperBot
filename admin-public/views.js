@@ -1,0 +1,671 @@
+import { ago, classes, clock, fullTime, html, icon, number, raw } from './ops.js';
+import {
+  COUNCIL_ROLES,
+  DATE,
+  ROLE_LABELS,
+  ROLE_RANK,
+  TROPHY_TITLES,
+  capital,
+  money,
+  params,
+  periodLabel,
+  rub,
+  sourceLabel,
+  tierLabel,
+  userCell,
+} from './format.js';
+
+const waitingTime = (iso) => html`<span class="num">${ago(iso).replace(' назад', '')}</span>`;
+const closeButton = html`<button class="ops-btn ghost icon" data-close title="Закрыть (Esc)" aria-label="Закрыть">${icon('x')}</button>`;
+
+function counted(value, label, count, attn) {
+  return html`<button type="button" data-filter="status" data-value="${value}" aria-pressed="${String(params().get('status') === value || (!params().get('status') && value === 'pending'))}">${label}
+    <span class="${classes('ops-count', attn && count && 'attn')}">${count}</span></button>`;
+}
+
+function decidedLine(item, okLabel, failLabel, okStatus) {
+  const ok = item.status === okStatus;
+  const who = item.decided?.by?.name ?? (item.decided ? 'агент' : null);
+  return html`<span class="${classes('ops-status', ok ? 'ok' : 'danger')}">
+    ${icon(ok ? 'circle-check' : 'circle-x')}${ok ? okLabel : failLabel}${who ? ` · ${who}` : ''}${item.decided ? `, ${clock(item.decided.at)}` : ''}</span>`;
+}
+
+// --- сводка ---------------------------------------------------------------
+
+export function deskView(data) {
+  const { summary } = data;
+  const waiting = [
+    ...data.applications.map((item) => ({ kind: 'applications', item })),
+    ...data.sbp.map((item) => ({ kind: 'sbp', item })),
+  ].sort((left, right) => Date.parse(left.item.at) - Date.parse(right.item.at));
+  const monthName = periodLabel(summary.period).split(' ')[0];
+  const attnHealth = summary.health.some((check) => check.level !== 'ok');
+  return html`<div class="ops-toolbar">
+      <div class="ops-kpis">
+        ${waiting.length
+          ? html`<span class="ops-kpi attn">${icon('circle-alert')}Ждут решения <b>${waiting.length}</b></span><span class="ops-kpi-sep"></span>`
+          : ''}
+        <span class="ops-kpi">Оплатили ${monthName} <b>${summary.paid}</b></span>
+        <span class="ops-kpi">из них расширенный <b>${summary.plus}</b></span>
+        <span class="ops-kpi-sep"></span>
+        <span class="ops-kpi">Оплат за месяц <b>${summary.payments.count}</b>
+          <span class="t3">· ${number(summary.payments.stars)} ★ · ${number(summary.payments.rub)} ₽</span></span>
+        <span class="ops-kpi">Заявок за неделю <b>${summary.applicationsWeek}</b></span>
+      </div>
+    </div>
+    <div class="${classes('ops-group-head', waiting.length && 'attn')}">${icon('inbox')}Ждут решения</div>
+    <div class="ops-table cols-desk">
+      ${waiting.length
+        ? waiting.map(({ kind, item }) =>
+            kind === 'applications'
+              ? html`<div class="ops-tr clickable" data-open-tab="applications" data-open-id="${item.id}">
+                  <span class="ops-status warn">${icon('scroll-text')}Заявка</span>
+                  ${userCell(item.person)}
+                  <span class="ops-ellipsis t2">${item.tale ?? 'без рассказа'}</span>
+                  <span class="right">${waitingTime(item.at)}</span>
+                </div>`
+              : html`<div class="ops-tr clickable" data-open-tab="sbp" data-open-id="${item.id}">
+                  <span class="ops-status warn">${icon('banknote')}СБП</span>
+                  ${userCell(item.person)}
+                  <span class="t2">${capital(periodLabel(item.period))}, ${tierLabel(item.tier)} · <span class="num">${rub(item.amount)}</span></span>
+                  <span class="right">${waitingTime(item.at)}</span>
+                </div>`,
+          )
+        : html`<div class="ops-empty inline">${icon('check')}Ничего не ждёт</div>`}
+    </div>
+    <div class="${classes('ops-group-head', attnHealth && 'attn')}">${icon('stethoscope')}Логово</div>
+    <div class="ops-table">
+      ${summary.health.map(
+        (check) => html`<div class="ops-tr" style="--cols: minmax(0, 1fr)">
+          <span class="${classes('ops-status', check.level)}">${icon(check.level === 'ok' ? 'circle-check' : 'circle-alert')}${check.text}</span>
+        </div>`,
+      )}
+    </div>
+    <div class="ops-group-head">${icon('history')}Последние действия
+      <span class="grow"></span><a href="?tab=journal" data-tab="journal">Весь журнал</a></div>
+    ${journalTable(data.journal)}`;
+}
+
+// --- заявки ---------------------------------------------------------------
+
+export function applicationsView(data) {
+  const status = params().get('status') ?? 'pending';
+  const decided = status !== 'pending';
+  const openId = Number(params().get('id'));
+  return html`<div class="ops-toolbar">
+      <div class="ops-row">
+        <div class="ops-seg" role="group" aria-label="Статус заявок">
+          ${counted('pending', 'Ждут', data.counts.pending, true)}
+          ${counted('approved', 'Одобрены', data.counts.approved)}
+          ${counted('rejected', 'Отклонены', data.counts.rejected)}
+        </div>
+        ${decided && data.items.length >= 200 ? html`<span class="ops-hint">Показаны последние 200</span>` : ''}
+      </div>
+    </div>
+    <div class="${classes('ops-table', decided ? 'cols-apps-done' : 'cols-apps')}">
+      <div class="ops-tr ops-thead">
+        <span>№</span><span>Кто</span><span>Рассказ</span>${decided ? html`<span>Решил</span>` : ''}<span class="right">${decided ? 'Подана' : 'Ждёт'}</span>
+      </div>
+      ${data.items.length
+        ? data.items.map(
+            (item) => html`<div class="${classes('ops-tr clickable', item.id === openId && 'is-selected')}" data-open-id="${item.id}">
+              <span class="num t3">${item.id}</span>
+              ${userCell(item.person)}
+              <span class="ops-ellipsis t2">${item.tale ?? 'без рассказа'}</span>
+              ${decided ? html`<span class="t2 ops-ellipsis">${item.decided ? `${item.decided.by?.name ?? 'агент'} · ${clock(item.decided.at)}` : '—'}</span>` : ''}
+              <span class="right">${decided ? html`<span class="num t3">${clock(item.at)}</span>` : waitingTime(item.at)}</span>
+            </div>`,
+          )
+        : html`<div class="ops-empty">${icon('check')}${decided ? 'Пока пусто' : 'Все заявки разобраны'}</div>`}
+    </div>`;
+}
+
+export function applicationDrawer(item) {
+  const pending = item.status === 'pending';
+  return html`<div class="ops-drawer-head">
+      <div class="grow">
+        <div class="ops-drawer-title">Заявка №${item.id} · ${item.person.name}</div>
+        <div class="ops-meta">${item.person.username ? html`<a href="https://t.me/${item.person.username}" target="_blank" rel="noopener">@${item.person.username}</a>` : 'без юзернейма'}
+          <a href="?tab=members&id=${item.person.id}" data-tab-link>карточка</a>
+          <span class="mono">id ${item.person.id}</span>
+          <button class="ops-btn ghost icon sm" data-copy="${item.person.id}" title="Скопировать id" aria-label="Скопировать id">${icon('copy')}</button>
+        </div>
+      </div>
+      ${closeButton}
+    </div>
+    <div class="ops-drawer-body">
+      ${pending ? '' : decidedLine(item, 'Одобрена', 'Отклонена', 'approved')}
+      <dl class="kv">
+        <dt>Подана</dt><dd>${fullTime(item.at)}</dd>
+        ${pending ? html`<dt>Ждёт</dt><dd>${ago(item.at).replace(' назад', '')}</dd>` : ''}
+      </dl>
+      <div class="stack">
+        <h3 class="section-title">Рассказ</h3>
+        <div class="ops-text">${item.tale ?? 'Рассказа нет'}</div>
+      </div>
+    </div>
+    ${pending
+      ? html`<div class="ops-drawer-foot">
+          <button class="ops-btn primary" data-action="application-approve" data-id="${item.id}">${icon('check')}Одобрить</button>
+          <button class="ops-btn" data-action="application-reject" data-id="${item.id}">${icon('x')}Отклонить</button>
+          <span class="ops-hint grow">Человеку сразу уйдёт ответ от бота</span>
+        </div>`
+      : ''}`;
+}
+
+// --- СБП ------------------------------------------------------------------
+
+export function sbpView(data) {
+  const status = params().get('status') ?? 'pending';
+  const pending = status === 'pending';
+  const openId = Number(params().get('id'));
+  const narrow = Boolean(openId);
+  return html`<div class="ops-toolbar">
+      <div class="ops-row">
+        <div class="ops-seg" role="group" aria-label="Статус переводов">
+          ${counted('pending', 'Ждут', data.counts.pending, true)}
+          ${counted('completed', 'Зачтены', data.counts.completed)}
+          ${counted('failed', 'Не зачтены', data.counts.failed)}
+        </div>
+      </div>
+    </div>
+    <div class="ops-table cols-sbp" style="${narrow ? '--cols: 64px minmax(0, 1fr) 120px' : ''}">
+      <div class="ops-tr ops-thead">
+        <span>№</span><span>Кто</span>${narrow ? '' : html`<span>Месяц</span>`}<span class="right">Сумма</span>${narrow ? '' : html`<span class="right">${pending ? 'Ждёт' : 'Подан'}</span>`}
+      </div>
+      ${data.items.length
+        ? data.items.map(
+            (item) => html`<div class="${classes('ops-tr clickable', item.id === openId && 'is-selected')}" data-open-id="${item.id}">
+              <span class="num t3">${item.id}</span>
+              ${userCell(item.person)}
+              ${narrow ? '' : html`<span class="t2">${capital(periodLabel(item.period))}, ${tierLabel(item.tier)}</span>`}
+              <span class="num right">${item.amount ? rub(item.amount) : '—'}</span>
+              ${narrow ? '' : html`<span class="right">${pending ? waitingTime(item.at) : html`<span class="num t3">${clock(item.at)}</span>`}</span>`}
+            </div>`,
+          )
+        : html`<div class="ops-empty">${icon('check')}${pending ? 'Все переводы разобраны' : 'Пока пусто'}</div>`}
+    </div>`;
+}
+
+export function sbpDrawer(item) {
+  const pending = item.status === 'pending';
+  const duplicate = item.owned.includes('plus') || (item.tier === 'regular' && item.owned.includes('regular'));
+  const upgrade = !duplicate && item.tier === 'plus' && item.owned.includes('regular');
+  return html`<div class="ops-drawer-head">
+      <div class="grow">
+        <div class="ops-drawer-title">Перевод №${item.id} · ${item.person.name}</div>
+        <div class="ops-meta"><a href="?tab=members&id=${item.person.id}" data-tab-link>${item.person.username ? `@${item.person.username}` : 'карточка'}</a>
+          <span class="mono">id ${item.person.id}</span></div>
+      </div>
+      ${closeButton}
+    </div>
+    <div class="ops-drawer-body">
+      ${pending ? '' : decidedLine(item, 'Зачтён', 'Не зачтён', 'completed')}
+      ${duplicate && pending
+        ? html`<span class="ops-status danger">${icon('circle-alert')}${capital(periodLabel(item.period))} у человека уже открыт — зачесть нельзя, перевод вернуть руками</span>`
+        : ''}
+      <dl class="kv">
+        <dt>Ждём сумму</dt><dd><span class="num strong">${item.amount ? rub(item.amount) : 'не задана'}</span></dd>
+        <dt>Месяц</dt><dd>${capital(periodLabel(item.period))}, ${tierLabel(item.tier)}${upgrade ? html` <span class="t3">· обычный уже есть</span>` : ''}${item.kind === 'old' ? html` <span class="t3">· старый архив</span>` : ''}</dd>
+        <dt>Прислал</dt><dd>${fullTime(item.at)}</dd>
+      </dl>
+      <div class="stack">
+        <h3 class="section-title">Скриншот перевода</h3>
+        ${item.hasProof
+          ? html`<img class="proof-image" src="/api/sbp/proof?id=${item.id}" alt="Скриншот перевода №${item.id}" data-proof />`
+          : html`<span class="ops-hint">Скриншот прислан до того, как админка начала их хранить — он в чате совета</span>`}
+      </div>
+    </div>
+    ${pending
+      ? html`<div class="ops-drawer-foot">
+          <button class="ops-btn primary" data-action="sbp-confirm" data-id="${item.id}" ${duplicate ? raw('disabled') : ''}>${icon('check')}Зачесть</button>
+          <button class="ops-btn" data-action="sbp-reject" data-id="${item.id}">${icon('x')}Не зачитывать</button>
+          ${duplicate ? html`<span class="ops-hint grow">Месяц уже открыт</span>` : ''}
+        </div>`
+      : ''}`;
+}
+
+// --- участники ------------------------------------------------------------
+
+export function memberStatus(member, period) {
+  const roles = member.roles;
+  // В списке тариф месяца уже посчитан сервером, в карточке — по списку месяцев.
+  const tiers = member.months ? member.months.filter((entry) => entry.period === period).map((entry) => entry.tier) : [member.current].filter(Boolean);
+  const currentTier = tiers.includes('plus') ? 'plus' : (tiers[0] ?? null);
+  if (roles.includes('banned')) return html`<span class="ops-status danger">${icon('ban')}Заблокирован</span>`;
+  if (roles.some((role) => COUNCIL_ROLES.includes(role))) return html`<span class="ops-status accent">${icon('crown')}Совет</span>`;
+  if (roles.includes('friend')) return html`<span class="ops-status ok">${icon('handshake')}Друг логова</span>`;
+  if (currentTier) return html`<span class="ops-status ok">${icon('circle-check')}${capital(periodLabel(period).split(' ')[0])}, ${tierLabel(currentTier)}</span>`;
+  if (roles.includes('pending')) return html`<span class="ops-status warn">${icon('hourglass')}Ждёт решения</span>`;
+  if (roles.includes('preapproved')) return html`<span class="ops-status warn">${icon('hourglass')}Одобрен, не платил</span>`;
+  return html`<span class="ops-status muted">${icon('circle-dashed')}Месяц не оплачен</span>`;
+}
+
+export const MEMBER_FILTERS = [
+  ['all', 'Все', () => true],
+  ['paid', 'Оплатили месяц', (member) => Boolean(member.current)],
+  ['plus', 'Расширенный', (member) => member.current === 'plus'],
+  ['unpaid', 'Не оплатили', (member) => !member.current && !member.roles.includes('banned') && member.monthsCount > 0],
+  ['friends', 'Друзья', (member) => member.roles.includes('friend')],
+  ['council', 'Совет', (member) => member.roles.some((role) => COUNCIL_ROLES.includes(role))],
+  ['banned', 'Заблокированы', (member) => member.roles.includes('banned')],
+];
+
+export const MEMBERS_SHOWN = 300;
+
+export function membersView() {
+  const filter = params().get('filter') ?? 'all';
+  return html`<div class="ops-toolbar">
+      <div class="ops-row">
+        <label class="ops-input ops-search">${icon('search')}<input id="member-search" type="search"
+          placeholder="Имя, @юзернейм или id" autocomplete="off" value="${params().get('q') ?? ''}" /></label>
+        <div class="ops-chips" role="group" aria-label="Кого показать">
+          ${MEMBER_FILTERS.map(
+            ([value, label]) => html`<button type="button" class="ops-chip" data-filter="filter" data-value="${value}" aria-pressed="${String(filter === value)}">${label}</button>`,
+          )}
+        </div>
+      </div>
+    </div>
+    <div id="members-table"></div>`;
+}
+
+export function membersTable(data) {
+  const filter = params().get('filter') ?? 'all';
+  const query = (params().get('q') ?? '').trim().toLowerCase().replace(/^@/, '');
+  const test = MEMBER_FILTERS.find(([value]) => value === filter)?.[2] ?? (() => true);
+  const rows = data.items.filter(
+    (member) => test(member) && (!query || `${member.name} ${member.username ?? ''} ${member.id}`.toLowerCase().includes(query)),
+  );
+  const openId = Number(params().get('id'));
+  const narrow = Boolean(openId);
+  return html`<div class="${classes('ops-table', narrow ? 'cols-members-narrow' : 'cols-members')}">
+    <div class="ops-tr ops-thead">
+      <span>Кто</span><span>Статус</span>
+      ${narrow ? '' : html`<span>Ступень</span><span class="right">Месяцев</span><span class="right">Последняя оплата</span>`}
+    </div>
+    ${rows.length
+      ? rows.slice(0, MEMBERS_SHOWN).map(
+          (member) => html`<div class="${classes('ops-tr clickable', member.id === openId && 'is-selected')}" data-open-id="${member.id}">
+            ${userCell(member)}
+            <span>${memberStatus(member, data.period)}</span>
+            ${narrow
+              ? ''
+              : html`<span class="t2">${member.tierTitle}, ур. ${member.level}</span>
+                <span class="num right">${member.monthsCount}</span>
+                <span class="num right t3">${member.lastPaymentAt ? clock(member.lastPaymentAt) : '—'}</span>`}
+          </div>`,
+        )
+      : html`<div class="ops-empty">${icon('search-x')}Никого не нашлось</div>`}
+    ${rows.length > MEMBERS_SHOWN ? html`<div class="ops-empty inline">Показаны первые ${MEMBERS_SHOWN} из ${rows.length} — уточни поиск</div>` : ''}
+  </div>`;
+}
+
+const MEMBER_TABS = [
+  ['overview', 'Обзор'],
+  ['months', 'Месяцы'],
+  ['rewards', 'Свитки и трофеи'],
+  ['payments', 'Платежи'],
+  ['journal', 'Журнал'],
+];
+
+export function memberDrawer(member, context) {
+  const sub = params().get('sub') ?? 'overview';
+  return html`<div class="ops-drawer-head">
+      <div class="grow">
+        <div class="ops-drawer-title">${member.name}</div>
+        <div class="ops-meta">
+          ${member.username ? html`<a href="https://t.me/${member.username}" target="_blank" rel="noopener">@${member.username}</a>` : ''}
+          <span class="mono">id ${member.id}</span>
+          <button class="ops-btn ghost icon sm" data-copy="${member.id}" title="Скопировать id" aria-label="Скопировать id">${icon('copy')}</button>
+        </div>
+      </div>
+      <button class="ops-btn ghost icon" data-copy-link title="Скопировать ссылку на карточку" aria-label="Скопировать ссылку">${icon('link')}</button>
+      ${closeButton}
+    </div>
+    <div class="drawer-tabs">
+      <div class="ops-seg sm" role="group" aria-label="Раздел карточки">
+        ${MEMBER_TABS.map(([value, label]) => html`<button type="button" data-sub="${value}" aria-pressed="${String(sub === value)}">${label}</button>`)}
+      </div>
+    </div>
+    <div class="ops-drawer-body">${memberSection(member, sub, context)}</div>`;
+}
+
+function memberSection(member, sub, context) {
+  if (sub === 'months') return memberMonths(member, context);
+  if (sub === 'rewards') return memberRewards(member, context);
+  if (sub === 'payments') return memberPayments(member);
+  if (sub === 'journal') {
+    if (!context.journal) return html`<div class="ops-loading"><div class="ops-skeleton"></div><div class="ops-skeleton"></div></div>`;
+    return context.journal.length
+      ? html`<div class="list">${context.journal.map(
+          (entry) => html`<div class="list-row"><div class="grow"><div>${journalAction(entry)}</div>
+            <div class="ops-sub">${journalDetail(entry)}</div></div>
+            <div class="right"><div class="t2">${entry.actorName ?? 'агент'}</div><div class="ops-sub num">${clock(entry.at)}</div></div></div>`,
+        )}</div>`
+      : html`<div class="ops-empty">${icon('history')}Совет с этим человеком ещё ничего не делал</div>`;
+  }
+  const myRank = Math.max(0, ...context.myRoles.map((role) => ROLE_RANK[role] ?? 0));
+  const targetRank = Math.max(0, ...member.roles.map((role) => ROLE_RANK[role] ?? 0));
+  const self = member.id === context.myId;
+  const lockedReason = self ? 'Свои роли менять нельзя' : targetRank >= myRank ? 'Человек рангом не ниже тебя' : null;
+  const banned = member.roles.includes('banned');
+  return html`${memberStatus(member, context.period)}
+    <dl class="kv">
+      <dt>В логове с</dt><dd>${member.joinedAt ? DATE.format(new Date(member.joinedAt)) : '—'}</dd>
+      <dt>Ступень</dt><dd>${member.rank.tierTitle}, уровень ${member.rank.level} · <span class="num">${number(member.rank.xp)}</span> опыта</dd>
+      <dt>Свитки</dt><dd>простых <span class="num">${member.scrolls.common}</span>, редких <span class="num">${member.scrolls.rare}</span></dd>
+      ${member.application ? html`<dt>Заявка</dt><dd><a href="?tab=applications&status=${member.application.status}&id=${member.application.id}" data-tab-link>№${member.application.id}</a></dd>` : ''}
+    </dl>
+    <div class="stack">
+      <h3 class="section-title">Роли</h3>
+      <div class="list">
+        ${member.roles.filter((role) => role !== 'banned').length
+          ? member.roles
+              .filter((role) => role !== 'banned')
+              .map((role) => {
+                const reason = lockedReason ?? ((ROLE_RANK[role] ?? 0) >= myRank ? 'Роль не ниже твоей' : null);
+                return html`<div class="list-row">
+                  <span class="role-tag grow">${ROLE_LABELS[role] ?? role} <span class="mono t3">${role}</span></span>
+                  ${reason
+                    ? html`<span class="ops-hint">${reason}</span>`
+                    : html`<button class="ops-btn ghost sm" data-action="role-remove" data-role="${role}">${icon('minus')}Снять</button>`}
+                </div>`;
+              })
+          : html`<div class="list-row t3">Ролей нет</div>`}
+      </div>
+      ${lockedReason
+        ? ''
+        : html`<div class="ops-field">
+            <span class="ops-label">Выдать роль</span>
+            <div data-slot="role-select"></div>
+            <span class="ops-hint">Только роли ниже твоей. Состояния вроде «ждёт решения» ставит сам бот.</span>
+          </div>`}
+    </div>
+    ${lockedReason
+      ? ''
+      : html`<div class="stack">
+          <h3 class="section-title">Доступ</h3>
+          <div class="ops-line">
+            ${banned
+              ? html`<span class="ops-status danger">${icon('ban')}Заблокирован</span>
+                <button class="ops-btn" data-action="unban">${icon('lock-open')}Разблокировать</button>`
+              : html`<button class="ops-btn" data-action="ban">${icon('ban')}Заблокировать</button>
+                <span class="ops-hint">Бот перестанет отвечать, ключи не выдаются</span>`}
+          </div>
+        </div>`}`;
+}
+
+function memberMonths(member, context) {
+  const { period, tier } = context.grant;
+  const alreadyOpen = member.months.some((entry) => entry.period === period && (entry.tier === tier || entry.tier === 'plus'));
+  return html`<div class="stack">
+      <h3 class="section-title">Открытые месяцы · ${member.months.length}</h3>
+      <div class="list">
+        ${member.months.length
+          ? member.months.map(
+              (entry) => html`<div class="list-row">
+                <span class="grow">${capital(periodLabel(entry.period))}, ${tierLabel(entry.tier)}</span>
+                <button class="ops-btn ghost sm" data-action="month-revoke" data-period="${entry.period}" data-tier="${entry.tier}">${icon('minus')}Забрать</button>
+              </div>`,
+            )
+          : html`<div class="list-row t3">Ни одного месяца</div>`}
+      </div>
+    </div>
+    <div class="stack">
+      <h3 class="section-title">Выдать месяц</h3>
+      <div class="ops-field"><span class="ops-label">Месяц</span><div data-slot="period-select"></div></div>
+      <div class="ops-field"><span class="ops-label">Тариф</span>
+        <div class="ops-seg" role="group" aria-label="Тариф">
+          ${['regular', 'plus'].map((tier) => html`<button type="button" data-grant-tier="${tier}" aria-pressed="${String(context.grant.tier === tier)}">${tierLabel(tier)}</button>`)}
+        </div>
+      </div>
+      <div class="ops-line">
+        <button class="ops-btn primary" data-action="month-grant" ${alreadyOpen ? raw('disabled') : ''}>${icon('key-round')}Выдать и отправить ключ</button>
+        <span class="ops-hint">${alreadyOpen ? `${capital(periodLabel(period))} у человека уже открыт` : 'Расширенный открывает и обычный'}</span>
+      </div>
+    </div>`;
+}
+
+function memberRewards(member, context) {
+  const has = (key) => member.trophies.some((trophy) => trophy.key === key);
+  return html`<div class="stack">
+      <h3 class="section-title">Свитки</h3>
+      <dl class="kv">
+        <dt>Простые</dt><dd class="num">${member.scrolls.common}</dd>
+        <dt>Редкие</dt><dd class="num">${member.scrolls.rare}</dd>
+      </dl>
+      <div class="ops-field"><span class="ops-label">Выдать свитки</span>
+        <div class="ops-line">
+          <div class="ops-seg" role="group" aria-label="Вид свитка">
+            ${[['common', 'простой'], ['rare', 'редкий']].map(([kind, label]) => html`<button type="button" data-scroll-kind="${kind}" aria-pressed="${String(context.grant.scrollKind === kind)}">${label}</button>`)}
+          </div>
+          <label class="ops-input amount-input"><input id="scroll-amount" type="number" min="1" max="10" value="${context.grant.scrollAmount}" aria-label="Сколько" /></label>
+          <button class="ops-btn primary" data-action="scroll-grant">${icon('plus')}Выдать</button>
+        </div>
+        <span class="ops-hint">Человеку уйдёт «Совет отсыпал тебе свитков»</span>
+      </div>
+    </div>
+    <div class="stack">
+      <h3 class="section-title">Трофеи · ${member.trophies.length}</h3>
+      <div class="list">
+        ${member.trophies.length
+          ? member.trophies.map((trophy) => html`<div class="list-row"><span class="grow">${trophy.title}</span><span class="t3 num">${clock(trophy.at)}</span></div>`)
+          : html`<div class="list-row t3">Трофеев пока нет</div>`}
+      </div>
+      <div class="ops-line">
+        ${Object.entries(TROPHY_TITLES).map(([key, title]) =>
+          has(key) ? '' : html`<button class="ops-btn" data-action="trophy" data-key="${key}">${icon('plus')}${title}</button>`,
+        )}
+      </div>
+      <span class="ops-hint">Остальные трофеи бот выдаёт сам, по порогам</span>
+    </div>`;
+}
+
+function memberPayments(member) {
+  return member.payments.length
+    ? html`<div class="ops-table cols-payments">
+        <div class="ops-tr ops-thead"><span>№</span><span>Когда</span><span>Что</span><span class="right">Сумма</span></div>
+        ${member.payments.map(
+          (payment) => html`<div class="ops-tr">
+            <span class="num t3">${payment.id}</span>
+            <span class="num t2">${clock(payment.at)}</span>
+            <span class="ops-cell"><div>${payment.period ? `${capital(periodLabel(payment.period))}${payment.tier ? `, ${tierLabel(payment.tier)}` : ''}` : payment.kind}</div>
+              <div class="ops-sub">${sourceLabel(payment.source)}${payment.status === 'completed' ? '' : payment.status === 'pending' ? ' · ждёт' : ' · не прошёл'}</div></span>
+            <span class="${classes('num right', payment.status !== 'completed' && 't3')}">${money(payment.amount, payment.currency)}</span>
+          </div>`,
+        )}
+      </div>`
+    : html`<div class="ops-empty">${icon('wallet')}Платежей не было</div>`;
+}
+
+// --- месяцы ---------------------------------------------------------------
+
+function chatStatus(tierInfo) {
+  return tierInfo.chatId
+    ? html`<span class="ops-status ok">${icon('circle-check')}привязан</span>`
+    : html`<span class="ops-status danger">${icon('circle-alert')}не привязан</span>`;
+}
+
+export function monthsView(data) {
+  const openId = params().get('id');
+  return html`<div class="ops-toolbar">
+      <div class="ops-row">
+        <span class="ops-status ok">${icon('bot')}Каналы заводит агент на два месяца вперёд</span>
+      </div>
+    </div>
+    <div class="ops-table" style="--cols: minmax(130px, 1fr) 140px 140px ${openId ? '' : '90px 90px 90px'}">
+      <div class="ops-tr ops-thead"><span>Месяц</span><span>Канал, обычный</span><span>Группа, расширенный</span>
+        ${openId ? '' : html`<span class="right">Вошли</span><span class="right">Оплатили</span><span class="right">Релизов</span>`}</div>
+      ${data.items.map((month) => {
+        const attn = month.period <= data.period && (!month.regular.chatId || !month.plus.chatId);
+        return html`<div class="${classes('ops-tr clickable', month.period === openId && 'is-selected', attn && month.period !== openId && 'is-attn')}" data-open-id="${month.period}">
+          <span class="strong">${capital(periodLabel(month.period))}</span>
+          <span>${chatStatus(month.regular)}</span>
+          <span>${chatStatus(month.plus)}</span>
+          ${openId
+            ? ''
+            : html`<span class="num right">${month.regular.joined + month.plus.joined}</span>
+              <span class="num right">${month.regular.paid + month.plus.paid}</span>
+              <span class="num right">${month.releases.length}</span>`}
+        </div>`;
+      })}
+    </div>`;
+}
+
+export function monthDrawer(month, titles) {
+  const tierBlock = (tier) => {
+    const info = month[tier];
+    const command = `/this_is ${month.period} ${tier}`;
+    return html`<div class="stack">
+      <h3 class="section-title">${capital(tierLabel(tier))}</h3>
+      <dl class="kv">
+        <dt>Чат</dt><dd>${info.chatId
+          ? html`${titles[info.chatId] ?? html`<span class="t3">бот не видит чат</span>`} <span class="mono t3">${info.chatId}</span>`
+          : html`<span class="ops-status danger">${icon('circle-alert')}Не привязан: оплатившим не уйдёт ключ</span>`}</dd>
+        <dt>Вошли по ключу</dt><dd class="num">${info.joined}</dd>
+        <dt>Оплатили</dt><dd class="num">${info.paid}</dd>
+        ${info.chatId
+          ? ''
+          : html`<dt>Привязать руками</dt>
+            <dd><div class="ops-line"><span class="mono">${command}</span>
+              <button class="ops-btn ghost icon sm" data-copy="${command}" title="Скопировать команду" aria-label="Скопировать команду">${icon('copy')}</button></div>
+              <div class="ops-hint">Агент создаст канал при следующем прогоне. Нужно раньше — отправь команду в готовом чате и подтверди кнопкой бота</div></dd>`}
+      </dl>
+    </div>`;
+  };
+  return html`<div class="ops-drawer-head">
+      <div class="grow"><div class="ops-drawer-title">${capital(periodLabel(month.period))}</div>
+        <div class="ops-meta mono">${month.period}</div></div>
+      ${closeButton}
+    </div>
+    <div class="ops-drawer-body">
+      ${tierBlock('regular')}
+      ${tierBlock('plus')}
+      <div class="stack">
+        <h3 class="section-title">Релизы в мини-апке · ${month.releases.length}</h3>
+        <div class="list">${month.releases.length
+          ? month.releases.map((release) =>
+              release.url
+                ? html`<a class="list-row link-row" href="${release.url}" target="_blank" rel="noopener"><span class="grow">${release.studio}</span><span class="t3">${icon('external-link')}пост в канале</span></a>`
+                : html`<div class="list-row"><span class="grow">${release.studio}</span><span class="t3">поста нет</span></div>`,
+            )
+          : html`<div class="list-row t3">Релизы этого месяца в мини-апку не публиковались</div>`}</div>
+      </div>
+    </div>`;
+}
+
+// --- журнал ---------------------------------------------------------------
+
+export const JOURNAL_KINDS = [
+  ['all', 'Всё'],
+  ['applications', 'Заявки'],
+  ['sbp', 'СБП'],
+  ['roles', 'Роли'],
+  ['months', 'Месяцы'],
+  ['scrolls', 'Свитки'],
+  ['trophies', 'Трофеи'],
+  ['access', 'Входы'],
+];
+
+export function journalAction(entry) {
+  const role = entry.detail.role;
+  const labels = {
+    'application.approve': 'Одобрил заявку',
+    'application.reject': 'Отклонил заявку',
+    'sbp.confirm': 'Зачёл перевод СБП',
+    'sbp.reject': 'Не зачёл перевод СБП',
+    'sbp.already_owned': 'Перевод не зачтён: месяц уже оплачен',
+    'role.grant': role === 'banned' ? 'Заблокировал' : 'Выдал роль',
+    'role.remove': role === 'banned' ? 'Разблокировал' : 'Снял роль',
+    'month.grant': 'Выдал месяц',
+    'month.revoke': 'Забрал месяц',
+    'month.bind': 'Завёл канал месяца',
+    'scroll.grant': 'Выдал свитки',
+    'trophy.grant': 'Выдал трофей',
+    'access.login': 'Вошёл в админку',
+  };
+  return labels[entry.action] ?? entry.action;
+}
+
+export function journalDetail(entry) {
+  const detail = entry.detail;
+  const month = (period, tier) => `${capital(periodLabel(period))}${tier ? `, ${tierLabel(tier)}` : ''}`;
+  switch (entry.action) {
+    case 'application.approve':
+    case 'application.reject':
+      return `заявка №${detail.applicationId}`;
+    case 'sbp.confirm':
+      return `№${detail.paymentId} · ${month(detail.period, detail.tier)}${detail.amount ? ` · ${rub(detail.amount)}` : ''}`;
+    case 'sbp.reject':
+    case 'sbp.already_owned':
+      return `№${detail.paymentId} · ${month(detail.period, detail.tier)}`;
+    case 'role.grant':
+    case 'role.remove':
+      return detail.role === 'banned' ? '' : `${ROLE_LABELS[detail.role] ?? detail.role} (${detail.role})`;
+    case 'month.grant':
+      return `${month(detail.period, detail.tier)} · ключ отправлен`;
+    case 'month.revoke':
+      return month(detail.period, detail.tier);
+    case 'month.bind':
+      return `${tierLabel(detail.tier)}, ${detail.chatId}`;
+    case 'scroll.grant':
+      return `${detail.kind === 'rare' ? 'редкий' : 'простой'} +${detail.amount}, стало ${detail.balance}`;
+    case 'trophy.grant':
+      return TROPHY_TITLES[detail.key] ?? detail.key;
+    default:
+      return '';
+  }
+}
+
+function journalTarget(entry) {
+  if (!entry.target) return '';
+  if (entry.target.type === 'month') return capital(periodLabel(entry.target.id));
+  return entry.target.name ?? `id ${entry.target.id}`;
+}
+
+export function journalTable(rows, { more = false } = {}) {
+  return html`<div class="ops-table cols-journal">
+    <div class="ops-tr ops-thead"><span>Когда</span><span>Кто</span><span>Что сделал</span><span>С кем</span><span>Подробности</span></div>
+    ${rows.length
+      ? rows.map(
+          (entry) => html`<div class="${classes('ops-tr', entry.target && 'clickable')}" ${entry.target ? raw(`data-journal-target="${entry.target.type}" data-journal-id="${entry.target.id}"`) : ''}>
+            <span class="num t2">${clock(entry.at)}</span>
+            <span class="ops-ellipsis">${entry.actorName ?? 'агент'}</span>
+            <span class="ops-ellipsis">${journalAction(entry)}</span>
+            <span class="ops-ellipsis">${journalTarget(entry)}</span>
+            <span class="ops-ellipsis t2">${journalDetail(entry)}</span>
+          </div>`,
+        )
+      : html`<div class="ops-empty">${icon('history')}Записей нет</div>`}
+    ${more ? html`<div class="ops-empty inline"><button class="ops-btn ghost" data-action="journal-more">Показать ещё</button></div>` : ''}
+  </div>`;
+}
+
+export function journalView(data) {
+  const kind = params().get('kind') ?? 'all';
+  return html`<div class="ops-toolbar">
+      <div class="ops-chips" role="group" aria-label="Какие действия показать">
+        ${JOURNAL_KINDS.map(([value, label]) => html`<button type="button" class="ops-chip" data-filter="kind" data-value="${value}" aria-pressed="${String(kind === value)}">${label}</button>`)}
+      </div>
+    </div>
+    ${journalTable(data.items, { more: data.more })}`;
+}
+
+// --- вход -----------------------------------------------------------------
+
+export function loginView(state) {
+  return html`<div class="login">
+    <div class="login-card">
+      <div class="ops-brand"><span class="ops-brand-icon">${icon('castle')}</span>Совет логова</div>
+      ${state.sent
+        ? html`<p>Если ты в совете, ссылка для входа уже в личке у бота. Она одноразовая и живёт 10 минут.</p>
+            <button class="ops-btn ghost" data-action="login-again">Прислать ещё раз</button>`
+        : html`<p class="t2">Бот пришлёт в личку одноразовую ссылку для входа.</p>
+            <form class="stack" id="login-form">
+              <label class="ops-input"><input id="login-who" name="who" autocomplete="username" placeholder="@юзернейм или id в телеграме" required /></label>
+              <button class="ops-btn primary" type="submit">${icon('send')}Прислать ссылку</button>
+            </form>`}
+      ${state.error ? html`<span class="ops-status danger">${icon('circle-alert')}${state.error}</span>` : ''}
+    </div>
+  </div>`;
+}

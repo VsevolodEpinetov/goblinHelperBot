@@ -1,0 +1,611 @@
+import { classes, confirmDialog, html, icon, patch, searchSelect, themeSwitch, whileBusy } from './ops.js';
+import { ApiError, get, post } from './api.js';
+import { GRANTABLE_ROLES, ROLE_LABELS, ROLE_RANK, TROPHY_TITLES, capital, params, periodLabel, periodShift, rub, tierLabel } from './format.js';
+import {
+  applicationDrawer,
+  applicationsView,
+  deskView,
+  journalView,
+  loginView,
+  memberDrawer,
+  membersTable,
+  membersView,
+  monthDrawer,
+  monthsView,
+  sbpDrawer,
+  sbpView,
+} from './views.js';
+
+const PANEL = 'Совет логова';
+const REFRESH_MS = 30_000;
+
+const SECTIONS = [
+  {
+    title: 'Ждёт решения',
+    items: [
+      { key: 'desk', label: 'Сводка', icon: 'layout-dashboard' },
+      { key: 'applications', label: 'Заявки', icon: 'scroll-text', count: (counts) => counts.applications, attn: true },
+      { key: 'sbp', label: 'Оплаты СБП', icon: 'banknote', count: (counts) => counts.sbp, attn: true },
+    ],
+  },
+  { title: 'Люди', items: [{ key: 'members', label: 'Участники', icon: 'users' }] },
+  { title: 'Логово', items: [{ key: 'months', label: 'Месяцы и чаты', icon: 'calendar', count: (counts) => counts.months, attn: true }] },
+  { title: 'Совет', items: [{ key: 'journal', label: 'Журнал', icon: 'history' }] },
+];
+const ALL_ITEMS = SECTIONS.flatMap((section) => section.items);
+
+const shell = document.getElementById('shell');
+const nav = document.getElementById('nav');
+const header = document.getElementById('header');
+const banner = document.getElementById('banner');
+const body = document.getElementById('body');
+const drawer = document.getElementById('drawer');
+const foot = document.getElementById('foot');
+
+const state = {
+  me: null,
+  counts: { applications: 0, sbp: 0, months: 0 },
+  login: null,
+  loadedAt: null,
+  grant: { period: null, tier: 'regular', scrollKind: 'common', scrollAmount: 1 },
+};
+
+// --- данные: кэш по адресу запроса --------------------------------------------
+
+// Устаревшие данные остаются на экране, пока не придут свежие: фоновое обновление ничего не мигает.
+const cache = new Map();
+const stale = new Set();
+const inflight = new Map();
+const failures = new Map();
+
+function load(path) {
+  if (inflight.has(path)) return inflight.get(path);
+  const promise = get(path)
+    .then((data) => {
+      cache.set(path, data);
+      stale.delete(path);
+      failures.delete(path);
+      return data;
+    })
+    .catch((error) => {
+      if (error.status === 401) return showLogin();
+      failures.set(path, error);
+      return null;
+    })
+    .finally(() => {
+      inflight.delete(path);
+      state.loadedAt = new Date();
+      render();
+    });
+  inflight.set(path, promise);
+  return promise;
+}
+
+/** Данные по адресу: из кэша, а если их нет или они устарели — заодно запрос. */
+function read(path) {
+  if ((!cache.has(path) || stale.has(path)) && !inflight.has(path) && !failures.has(path)) load(path);
+  return cache.get(path);
+}
+
+function invalidate() {
+  for (const path of cache.keys()) stale.add(path);
+  failures.clear();
+}
+
+/** Сбросить совсем — после действия: старое состояние показывать нельзя, оно уже неправда. */
+function forget() {
+  cache.clear();
+  stale.clear();
+  failures.clear();
+}
+
+const LOST_AFTER = 3;
+let missedRefreshes = 0;
+
+async function refreshCounts() {
+  try {
+    state.counts = await get('/api/counts');
+    missedRefreshes = 0;
+  } catch (error) {
+    if (error.status === 401) return showLogin();
+    missedRefreshes += 1;
+  }
+  renderConnection();
+}
+
+function renderConnection() {
+  const lost = missedRefreshes >= LOST_AFTER;
+  const plate = document.getElementById('conn-lost');
+  if (!lost) {
+    plate?.remove();
+    return;
+  }
+  if (plate) return;
+  banner.insertAdjacentHTML(
+    'beforebegin',
+    String(html`<div class="ops-conn-lost" id="conn-lost">${icon('circle-alert')}<span class="grow">Нет связи с сервером, данные от ${state.loadedAt?.toLocaleTimeString('ru-RU', { hour: '2-digit', minute: '2-digit' }) ?? '—'}</span>
+      <button class="ops-btn sm" data-action="retry">${icon('refresh-cw')}Повторить</button></div>`),
+  );
+}
+
+function listPath(tab) {
+  const query = params();
+  if (tab === 'desk') return '/api/desk';
+  if (tab === 'applications') return `/api/applications?status=${query.get('status') ?? 'pending'}`;
+  if (tab === 'sbp') return `/api/sbp?status=${query.get('status') ?? 'pending'}`;
+  if (tab === 'members') return '/api/members';
+  if (tab === 'months') return '/api/months';
+  if (tab === 'journal') {
+    const kind = query.get('kind');
+    return `/api/journal${kind && kind !== 'all' ? `?kind=${kind}` : ''}`;
+  }
+  return null;
+}
+
+function drawerPath(tab, id) {
+  if (tab === 'applications') return `/api/application?id=${id}`;
+  if (tab === 'sbp') return `/api/sbp/item?id=${id}`;
+  if (tab === 'members') return `/api/member?id=${id}`;
+  return null;
+}
+
+// --- навигация ----------------------------------------------------------------
+
+function navigate(changes, { replace = false } = {}) {
+  const next = params();
+  for (const [key, value] of Object.entries(changes)) {
+    if (value === null || value === undefined) next.delete(key);
+    else next.set(key, String(value));
+  }
+  const url = `?${next}`;
+  if (replace) history.replaceState(null, '', url);
+  else history.pushState(null, '', url);
+  render();
+}
+
+function currentTab() {
+  const tab = params().get('tab');
+  return ALL_ITEMS.some((item) => item.key === tab) ? tab : 'desk';
+}
+
+// --- отрисовка ----------------------------------------------------------------
+
+const skeleton = html`<div class="ops-loading"><div class="ops-skeleton title"></div><div class="ops-skeleton"></div><div class="ops-skeleton"></div><div class="ops-skeleton"></div></div>`;
+
+function errorBlock(error) {
+  return html`<div class="ops-error">${icon('circle-alert')}<div>${error.message}</div>
+    <button class="ops-btn" data-action="retry">${icon('refresh-cw')}Повторить</button></div>`;
+}
+
+function renderNav(tab) {
+  patch(
+    nav,
+    html`${SECTIONS.map(
+      (section) => html`<div class="ops-nav">
+        <div class="ops-nav-title">${section.title}</div>
+        ${section.items.map((item) => {
+          const count = item.count?.(state.counts) ?? 0;
+          return html`<a class="ops-nav-item" href="?tab=${item.key}" data-tab="${item.key}" aria-current="${item.key === tab ? 'page' : 'false'}">
+            ${icon(item.icon)}<span class="ops-nav-label">${item.label}</span>
+            ${count ? html`<span class="${classes('ops-nav-count', item.attn && 'attn')}">${count}</span>` : ''}
+          </a>`;
+        })}
+      </div>`,
+    )}`,
+  );
+}
+
+function renderHeader(tab) {
+  const item = ALL_ITEMS.find((entry) => entry.key === tab);
+  const updated = state.loadedAt ? state.loadedAt.toLocaleTimeString('ru-RU', { hour: '2-digit', minute: '2-digit' }) : null;
+  patch(
+    header,
+    html`<h1>${item.label}</h1>
+      <div class="spacer"></div>
+      ${updated ? html`<div class="ops-last">${icon('clock')}обновлено в ${updated}</div>` : ''}
+      <button class="ops-btn ghost icon" data-action="refresh" title="Обновить" aria-label="Обновить">${icon('refresh-cw')}</button>`,
+  );
+  const waiting = state.counts.applications + state.counts.sbp;
+  const lost = missedRefreshes >= LOST_AFTER ? '⚠ Нет связи · ' : '';
+  document.title = `${lost}${waiting ? `(${waiting}) ` : ''}${item.label} · ${PANEL}`;
+}
+
+function renderFoot() {
+  patch(
+    foot,
+    html`<div class="whoami"><span class="ops-ellipsis">${state.me.name}</span>
+        <button class="ops-btn ghost icon sm" data-action="logout" title="Выйти" aria-label="Выйти">${icon('log-out')}</button></div>
+      ${themeSwitch()}`,
+  );
+}
+
+let renderedBodyKey = null;
+
+function bodyMarkup(tab, data) {
+  if (tab === 'desk') return deskView(data);
+  if (tab === 'applications') return applicationsView(data);
+  if (tab === 'sbp') return sbpView(data);
+  if (tab === 'members') return membersView();
+  if (tab === 'months') return monthsView(data);
+  if (tab === 'journal') return journalView({ items: data.items, more: data.items.length >= 100 && !data.exhausted });
+  return '';
+}
+
+function renderBody(tab) {
+  const path = listPath(tab);
+  const data = read(path);
+  const failure = failures.get(path);
+  if (!data) {
+    patch(body, failure ? errorBlock(failure) : skeleton);
+    renderedBodyKey = null;
+    return null;
+  }
+  // Список участников рисуется отдельно от панели поиска, иначе поле теряет фокус на каждой букве.
+  const query = params();
+  const key = `${tab}|${path}|${query.get('filter')}|${tab === 'members' ? '' : query.get('id')}|${JSON.stringify(data).length}`;
+  if (key !== renderedBodyKey || tab !== 'members') patch(body, bodyMarkup(tab, data));
+  renderedBodyKey = key;
+  if (tab === 'members') patch(document.getElementById('members-table'), membersTable(data));
+  return data;
+}
+
+function drawerMarkup(tab, id, listData) {
+  if (tab === 'months') {
+    const month = listData?.items.find((entry) => entry.period === id);
+    return month ? { wide: false, markup: monthDrawer(month, listData.titles) } : null;
+  }
+  const path = drawerPath(tab, id);
+  if (!path) return null;
+  const data = read(path);
+  const failure = failures.get(path);
+  if (!data) {
+    if (failure) return { wide: false, markup: html`<div class="ops-drawer-head"><div class="grow"></div><button class="ops-btn ghost icon" data-close aria-label="Закрыть">${icon('x')}</button></div>${errorBlock(failure)}` };
+    return { wide: tab !== 'applications', markup: html`<div class="ops-drawer-body">${skeleton}</div>` };
+  }
+  if (tab === 'applications') return { wide: false, markup: applicationDrawer(data) };
+  if (tab === 'sbp') return { wide: true, markup: sbpDrawer(data) };
+  if (tab === 'members') {
+    state.grant.period ??= state.me.period;
+    const sub = params().get('sub');
+    const journalPath = `/api/journal?member=${id}`;
+    if (sub === 'journal') read(journalPath);
+    return {
+      wide: true,
+      markup: memberDrawer(data, {
+        period: state.me.period,
+        myId: state.me.id,
+        myRoles: state.me.roles,
+        grant: state.grant,
+        journal: cache.get(journalPath)?.items,
+      }),
+    };
+  }
+  return null;
+}
+
+function renderDrawer(tab, listData) {
+  const id = params().get('id');
+  const opened = id ? drawerMarkup(tab, id, listData) : null;
+  drawer.hidden = !opened;
+  shell.classList.toggle('has-drawer', Boolean(opened) && !opened.wide);
+  shell.classList.toggle('has-drawer-wide', Boolean(opened?.wide));
+  if (!opened) {
+    drawer.innerHTML = '';
+    delete drawer.dataset.shown;
+    return;
+  }
+  const markup = String(opened.markup);
+  if (drawer.dataset.shown === markup) return;
+  drawer.innerHTML = markup;
+  drawer.dataset.shown = markup;
+  mountSelects(tab, id);
+}
+
+function render() {
+  if (!state.me) return;
+  const tab = currentTab();
+  renderNav(tab);
+  renderHeader(tab);
+  const listData = renderBody(tab);
+  renderDrawer(tab, listData);
+}
+
+// --- выпадающие списки в карточке участника ------------------------------------
+
+function mountSelects(tab, id) {
+  if (tab !== 'members') return;
+  const member = cache.get(drawerPath(tab, id));
+  if (!member) return;
+  const roleSlot = drawer.querySelector('[data-slot="role-select"]');
+  if (roleSlot) {
+    const myRank = Math.max(0, ...state.me.roles.map((role) => ROLE_RANK[role] ?? 0));
+    const options = GRANTABLE_ROLES.filter((role) => (ROLE_RANK[role] ?? 0) < myRank && !member.roles.includes(role)).map((role) => ({
+      value: role,
+      label: ROLE_LABELS[role] ?? role,
+      hint: role,
+    }));
+    roleSlot.append(
+      searchSelect({
+        options,
+        value: null,
+        placeholder: 'Найти роль',
+        onChange: (role) => mutate(null, '/api/member/role', { id: member.id, role, grant: true }, `Роль «${ROLE_LABELS[role] ?? role}» выдана`),
+      }),
+    );
+  }
+  const periodSlot = drawer.querySelector('[data-slot="period-select"]');
+  if (periodSlot) {
+    const latest = periodShift(state.me.period, 2);
+    const periods = [];
+    for (let period = latest; period >= '2019_01'; period = periodShift(period, -1)) periods.push(period);
+    periodSlot.append(
+      searchSelect({
+        options: periods.map((period) => ({ value: period, label: capital(periodLabel(period)) })),
+        value: state.grant.period,
+        placeholder: 'Найти месяц',
+        onChange: (period) => {
+          state.grant.period = period;
+          render();
+        },
+      }),
+    );
+  }
+}
+
+// --- действия -------------------------------------------------------------------
+
+function toast(text, level = 'ok') {
+  patch(banner, html`<div class="${classes('banner', level)}">${icon(level === 'ok' ? 'circle-check' : 'circle-alert')}<span class="grow">${text}</span>
+    <button class="ops-btn ghost icon sm" data-action="banner-close" aria-label="Скрыть">${icon('x')}</button></div>`);
+  clearTimeout(toast.timer);
+  if (level === 'ok') toast.timer = setTimeout(() => patch(banner, ''), 4000);
+}
+
+async function mutate(control, path, payload, doneText) {
+  const run = async () => {
+    try {
+      const result = await post(path, payload);
+      forget();
+      await refreshCounts();
+      toast(typeof doneText === 'function' ? doneText(result) : doneText);
+    } catch (error) {
+      if (error.status === 401) return showLogin();
+      // Кто-то решил раньше — данные устарели, перечитываем их в любом случае.
+      if (error.status === 409) forget();
+      toast(error.message, 'danger');
+    }
+    render();
+  };
+  if (control) await whileBusy(control, run);
+  else await run();
+}
+
+const openMember = () => cache.get(drawerPath('members', params().get('id')));
+const openItem = (tab) => cache.get(drawerPath(tab, params().get('id')));
+
+async function runAction(button) {
+  const action = button.dataset.action;
+  if (action === 'retry' || action === 'refresh') {
+    forget();
+    await refreshCounts();
+    render();
+    return;
+  }
+  if (action === 'banner-close') return patch(banner, '');
+  if (action === 'logout') {
+    await post('/api/logout').catch(() => null);
+    return showLogin();
+  }
+  if (action === 'login-again') {
+    state.login = { sent: false };
+    return renderLogin();
+  }
+  if (action === 'journal-more') return loadMoreJournal(button);
+
+  if (action === 'application-approve' || action === 'application-reject') {
+    const item = openItem('applications');
+    const approve = action === 'application-approve';
+    if (!approve && !(await confirmDialog({ text: `Отклонить заявку ${item.person.name}? Бот сразу ответит отказом.`, confirmLabel: 'Отклонить', cancelLabel: 'Отмена' }))) return;
+    return mutate(button, '/api/application/decide', { id: item.id, verdict: approve ? 'approve' : 'reject' }, approve ? 'Заявка одобрена, человеку ушло приглашение' : 'Заявка отклонена');
+  }
+  if (action === 'sbp-confirm' || action === 'sbp-reject') {
+    const item = openItem('sbp');
+    const confirmIt = action === 'sbp-confirm';
+    const text = confirmIt
+      ? `Зачесть ${item.amount ? rub(item.amount) : 'перевод'} от ${item.person.name}? Откроется ${periodLabel(item.period)} (${tierLabel(item.tier)}), ключи уйдут в личку.`
+      : `Не зачитывать перевод ${item.person.name}? Бот попросит проверить сумму и прислать новый скрин.`;
+    if (!(await confirmDialog({ text, confirmLabel: confirmIt ? 'Зачесть' : 'Не зачитывать', cancelLabel: 'Отмена' }))) return;
+    return mutate(button, '/api/sbp/decide', { id: item.id, verdict: confirmIt ? 'confirm' : 'reject' }, (result) =>
+      result.alreadyOwned ? 'Месяц уже оплачен звёздами — перевод не зачтён, верни его руками' : confirmIt ? 'Перевод зачтён, ключи отправлены' : 'Перевод не зачтён',
+    );
+  }
+
+  const member = openMember();
+  if (!member) return;
+  if (action === 'role-remove') {
+    const role = button.dataset.role;
+    return mutate(button, '/api/member/role', { id: member.id, role, grant: false }, `Роль «${ROLE_LABELS[role] ?? role}» снята`);
+  }
+  if (action === 'ban') {
+    if (!(await confirmDialog({ text: `Заблокировать ${member.name}? Бот перестанет ему отвечать, ключи выдаваться не будут.`, confirmLabel: 'Заблокировать', cancelLabel: 'Отмена' }))) return;
+    return mutate(button, '/api/member/role', { id: member.id, role: 'banned', grant: true }, 'Заблокирован');
+  }
+  if (action === 'unban') return mutate(button, '/api/member/role', { id: member.id, role: 'banned', grant: false }, 'Разблокирован');
+  if (action === 'month-revoke') {
+    const { period, tier } = button.dataset;
+    if (!(await confirmDialog({ text: `Забрать ${periodLabel(period)} (${tierLabel(tier)}) у ${member.name}? Из канала это человека не удалит.`, confirmLabel: 'Забрать', cancelLabel: 'Отмена' }))) return;
+    return mutate(button, '/api/member/month', { id: member.id, period, tier, grant: false }, 'Месяц забран');
+  }
+  if (action === 'month-grant') {
+    const period = state.grant.period ?? state.me.period;
+    return mutate(button, '/api/member/month', { id: member.id, period, tier: state.grant.tier, grant: true }, `${capital(periodLabel(period))} выдан, ключ отправлен`);
+  }
+  if (action === 'scroll-grant') {
+    const amount = Number(state.grant.scrollAmount);
+    return mutate(button, '/api/member/scroll', { id: member.id, kind: state.grant.scrollKind, amount }, (result) => `Свитки выданы, теперь ${result.balance}`);
+  }
+  if (action === 'trophy') {
+    const key = button.dataset.key;
+    return mutate(button, '/api/member/trophy', { id: member.id, key }, `Трофей «${TROPHY_TITLES[key]}» выдан`);
+  }
+}
+
+async function loadMoreJournal(button) {
+  const path = listPath('journal');
+  const data = cache.get(path);
+  const last = data.items.at(-1);
+  await whileBusy(button, async () => {
+    try {
+      const kind = params().get('kind');
+      const next = await get(`/api/journal?before=${last.id}${kind && kind !== 'all' ? `&kind=${kind}` : ''}`);
+      cache.set(path, { items: [...data.items, ...next.items], exhausted: next.items.length < 100 });
+    } catch (error) {
+      toast(error.message, 'danger');
+    }
+  });
+  render();
+}
+
+// --- события ----------------------------------------------------------------
+
+const JOURNAL_TABS = { member: 'members', month: 'months' };
+
+document.addEventListener('click', async (event) => {
+  const target = event.target;
+  if (!(target instanceof Element)) return;
+  const tabLink = target.closest('[data-tab], [data-tab-link]');
+  if (tabLink && !event.metaKey && !event.ctrlKey) {
+    event.preventDefault();
+    history.pushState(null, '', new URL(tabLink.href).search);
+    render();
+    return;
+  }
+  const filterButton = target.closest('[data-filter]');
+  if (filterButton) return navigate({ [filterButton.dataset.filter]: filterButton.dataset.value, id: null, sub: null }, { replace: true });
+  if (target.closest('[data-close]')) return navigate({ id: null, sub: null });
+  const subButton = target.closest('[data-sub]');
+  if (subButton) return navigate({ sub: subButton.dataset.sub }, { replace: true });
+  const tierButton = target.closest('[data-grant-tier]');
+  if (tierButton) {
+    state.grant.tier = tierButton.dataset.grantTier;
+    return render();
+  }
+  const kindButton = target.closest('[data-scroll-kind]');
+  if (kindButton) {
+    state.grant.scrollKind = kindButton.dataset.scrollKind;
+    return render();
+  }
+  const deskRow = target.closest('[data-open-tab]');
+  if (deskRow) return navigate({ tab: deskRow.dataset.openTab, id: deskRow.dataset.openId, status: null, sub: null });
+  const journalRow = target.closest('[data-journal-target]');
+  if (journalRow && !target.closest('button, a')) {
+    const tab = JOURNAL_TABS[journalRow.dataset.journalTarget];
+    if (tab) navigate({ tab, id: journalRow.dataset.journalId, sub: null, kind: null, filter: null, status: null });
+    return;
+  }
+  const row = target.closest('[data-open-id]');
+  if (row && !target.closest('button, a')) return navigate({ id: row.dataset.openId, sub: null });
+  const actionButton = target.closest('[data-action]');
+  if (actionButton) await runAction(actionButton);
+});
+
+document.addEventListener('input', (event) => {
+  if (event.target.id === 'scroll-amount') {
+    state.grant.scrollAmount = event.target.value;
+    return;
+  }
+  if (event.target.id !== 'member-search') return;
+  const next = params();
+  if (event.target.value) next.set('q', event.target.value);
+  else next.delete('q');
+  history.replaceState(null, '', `?${next}`);
+  const data = cache.get('/api/members');
+  if (data) patch(document.getElementById('members-table'), membersTable(data));
+});
+
+document.addEventListener('keydown', (event) => {
+  if (event.key !== 'Escape' || drawer.hidden || event.defaultPrevented) return;
+  if (document.querySelector('dialog[open], .ops-pop:not([hidden])')) return;
+  event.preventDefault();
+  navigate({ id: null, sub: null });
+});
+
+document.addEventListener('submit', async (event) => {
+  if (event.target.id !== 'login-form') return;
+  event.preventDefault();
+  const submit = event.target.querySelector('button[type="submit"]');
+  await whileBusy(submit, async () => {
+    try {
+      await post('/api/login', { who: document.getElementById('login-who').value });
+      state.login = { sent: true };
+    } catch (error) {
+      state.login = { sent: false, error: error.message };
+    }
+  });
+  renderLogin();
+});
+
+window.addEventListener('popstate', () => render());
+// Ссылка входа, открытая во вкладке, где уже висит экран входа, меняет только хеш — страница сама не перезагрузится.
+window.addEventListener('hashchange', () => {
+  if (location.hash.startsWith('#enter=')) location.reload();
+});
+
+// --- вход -----------------------------------------------------------------------
+
+function renderLogin() {
+  shell.hidden = true;
+  let root = document.getElementById('login-root');
+  if (!root) {
+    root = document.createElement('div');
+    root.id = 'login-root';
+    document.body.append(root);
+  }
+  patch(root, loginView(state.login ?? { sent: false }));
+}
+
+function showLogin() {
+  state.me = null;
+  state.login ??= { sent: false };
+  invalidate();
+  renderLogin();
+  return null;
+}
+
+async function enterWithLink() {
+  const match = /^#enter=([\w-]+)$/.exec(location.hash);
+  if (!match) return;
+  // Токен из адреса убираем сразу: он одноразовый, а в истории и закладках ему не место.
+  history.replaceState(null, '', location.pathname + location.search);
+  try {
+    await post('/api/session', { token: match[1] });
+  } catch (error) {
+    state.login = { sent: false, error: error instanceof ApiError ? error.message : 'Не удалось войти' };
+  }
+}
+
+async function start() {
+  document.getElementById('brand-icon').innerHTML = String(icon('castle'));
+  await enterWithLink();
+  try {
+    state.me = await get('/api/me');
+  } catch (error) {
+    if (error.status === 401) return showLogin();
+    patch(body, errorBlock(error));
+    return;
+  }
+  document.getElementById('login-root')?.remove();
+  shell.hidden = false;
+  await refreshCounts();
+  renderFoot();
+  render();
+  setInterval(async () => {
+    // Открытую форму или выпадающий список не трогаем: фоновое обновление стёрло бы ввод.
+    if (document.hidden || !state.me || document.querySelector('.ops-pop:not([hidden]), dialog[open]') || drawer.contains(document.activeElement)) return;
+    invalidate();
+    await refreshCounts();
+    render();
+  }, REFRESH_MS);
+}
+
+start();
