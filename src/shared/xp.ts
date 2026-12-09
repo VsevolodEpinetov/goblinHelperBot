@@ -41,7 +41,7 @@ export function computeRank(totalXp: number): Rank {
   const xpIntoLevel = xpIntoTier % xpPerLevel;
   const xpToNextLevel =
     level === levels
-      ? tier.xpMax - xp // last level in tier: XP until next tier
+      ? tier.xpMax + 1 - xp // last level in tier: xpMax is inclusive, the next tier starts one above
       : Math.ceil(xpPerLevel - xpIntoLevel);
 
   return {

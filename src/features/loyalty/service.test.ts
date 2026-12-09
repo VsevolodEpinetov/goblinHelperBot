@@ -1,11 +1,15 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import type { DbConn } from '../../db/client';
+import { grantTierScrollsInTrx } from '../scrolls/rewards';
 
 import { getUserLevel, insertXpTransaction, upsertUserLevel, type UserLevelRow } from './repo';
 import { detectLevelUp, grantXpInTrx } from './service';
 
 vi.mock('../../db/client', () => ({ db: {} }));
+vi.mock('../scrolls/rewards', () => ({
+  grantTierScrollsInTrx: vi.fn().mockResolvedValue(['rare']),
+}));
 vi.mock('./repo', () => ({
   getUserLevel: vi.fn(),
   insertXpTransaction: vi.fn(),
@@ -124,6 +128,7 @@ describe('loyalty.service.grantXpInTrx', () => {
       tier: 'wood',
       level: 1,
       levelUp: null,
+      scrolls: [],
     });
     expect(upsertUserLevel).toHaveBeenCalledWith(
       trx,
@@ -149,6 +154,7 @@ describe('loyalty.service.grantXpInTrx', () => {
       tier: 'wood',
       level: 2,
       levelUp: { type: 'level', from: 1, to: 2, tier: 'wood' },
+      scrolls: [],
     });
     expect(upsertUserLevel).toHaveBeenCalledWith(
       trx,
@@ -168,6 +174,12 @@ describe('loyalty.service.grantXpInTrx', () => {
       toTier: 'bronze',
       toLevel: 2,
     });
+    expect(grantTierScrollsInTrx).toHaveBeenCalledWith(trx, {
+      userId: 1,
+      fromTier: 'wood',
+      toTier: 'bronze',
+    });
+    expect(result.scrolls).toEqual(['rare']);
     expect(upsertUserLevel).toHaveBeenCalledWith(
       trx,
       expect.objectContaining({

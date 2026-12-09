@@ -75,6 +75,28 @@ export async function getKickstarterPhotos(
   return rows.map((r: { ord: number; file_id: string }) => ({ ord: r.ord, fileId: r.file_id }));
 }
 
+/**
+ * Replace the kickstarter's card photo. The card and the group promo carry
+ * exactly ONE photo (a media group can't hold the buy button — see the add
+ * wizard's photo step), so this wipes whatever was there, including the several
+ * photos a legacy row may still carry, and leaves a single row at ord 1.
+ *
+ * Two statements, so callers pass a transaction — otherwise a concurrent reader
+ * could catch the card with no photo at all.
+ */
+export async function replaceKickstarterPhoto(
+  conn: DbConn,
+  kickstarterId: number,
+  fileId: string,
+): Promise<void> {
+  await conn('kickstarter_photos').where('kickstarter_id', kickstarterId).delete();
+  await conn('kickstarter_photos').insert({
+    kickstarter_id: kickstarterId,
+    ord: 1,
+    file_id: fileId,
+  });
+}
+
 export async function getKickstarterFiles(
   conn: DbConn,
   kickstarterId: number,

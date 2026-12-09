@@ -4,6 +4,7 @@ import { logger } from '../../core/observability';
 import { db, type DbConn } from '../../db/client';
 import { addRole, removeRole, replaceRole } from '../../db/repos/user-roles-mutations';
 import { escapeHtml, truncate } from '../../shared/format';
+import { recordAudit } from '../audit';
 import { archiveKeyboard } from '../subscriptions';
 
 import { verdictKeyboard } from './menus';
@@ -102,6 +103,13 @@ export async function approve(applicationId: number, reviewerId: number): Promis
     void notifyApproval(outcome.userId).catch((err) =>
       logger.debug({ err }, 'notifyApproval failed'),
     );
+    await recordAudit({
+      actorId: reviewerId,
+      kind: 'applications',
+      action: 'application.approve',
+      target: { type: 'member', id: outcome.userId },
+      detail: { applicationId },
+    });
     logger.info({ applicationId, reviewerId, userId: outcome.userId }, 'application approved');
   }
   return outcome.result;
@@ -122,6 +130,13 @@ export async function reject(applicationId: number, reviewerId: number): Promise
     void notifyRejection(outcome.userId).catch((err) =>
       logger.debug({ err }, 'notifyRejection failed'),
     );
+    await recordAudit({
+      actorId: reviewerId,
+      kind: 'applications',
+      action: 'application.reject',
+      target: { type: 'member', id: outcome.userId },
+      detail: { applicationId },
+    });
     logger.info({ applicationId, reviewerId, userId: outcome.userId }, 'application rejected');
   }
   return outcome.result;

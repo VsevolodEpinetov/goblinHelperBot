@@ -2,10 +2,11 @@ import type { DbConn } from '../../db/client';
 import { db } from '../../db/client';
 
 import { adjustScrollAmount, getScrollBalance, insertScrollLog } from './repo';
+import { SCROLLS, type ScrollKind } from './rewards';
 
-export const KNOWN_SCROLL_IDS = ['kickstarter'] as const;
+export const KNOWN_SCROLL_IDS = Object.keys(SCROLLS) as ScrollKind[];
 
-export type KnownScrollId = (typeof KNOWN_SCROLL_IDS)[number];
+export type KnownScrollId = ScrollKind;
 
 export function isKnownScrollId(id: string): id is KnownScrollId {
   return (KNOWN_SCROLL_IDS as readonly string[]).includes(id);

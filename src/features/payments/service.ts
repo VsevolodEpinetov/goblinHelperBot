@@ -4,7 +4,9 @@ import {
   recordPurchase as recordKickstarterPurchase,
   hasUserPurchased as hasUserPurchasedKickstarter,
 } from '../kickstarters/repo';
+import { XP_FOR_KICKSTARTER_PURCHASE } from '../kickstarters/service';
 import { dispatchNotifications, grantXpInTrx } from '../loyalty';
+import { grantPlusScrollInTrx } from '../scrolls/rewards';
 import { getSubscriptionStatus } from '../subscriptions/repo';
 
 import { findByChargeId, insertPending, markCompleted, type PaymentSource } from './repo';
@@ -13,6 +15,8 @@ import { PaymentPayload, type PaymentPayloadT, MAX_PAYLOAD_BYTES } from './schem
 export const OLD_MONTH_MULTIPLIER = 3;
 
 /** XP for a paid month archive — single tariff for the Stars and SBP paths. */
+export const XP_FOR_UPGRADE = 1000;
+
 export function xpForSubscriptionPayment(type: string, tier: 'regular' | 'plus'): number {
   return type === 'old' ? 300 : tier === 'plus' ? 1600 : 600;
 }
@@ -181,8 +185,15 @@ export async function processSubscriptionPayment(
       description: `${payload.t === 'old' ? 'Старый месяц' : 'Подписка'} ${payload.tier} за ${payload.period}`,
     });
 
+    // «Расширенный» приносит простой свиток — один на период, и при апгрейде тоже.
+    const plusScrolls =
+      payload.tier === 'plus'
+        ? await grantPlusScrollInTrx(trx, { userId: payload.userId, period: payload.period })
+        : [];
+    const rewards = { ...xpResult, scrolls: [...(xpResult.scrolls ?? []), ...plusScrolls] };
+
     // Fire notifications post-transaction (after .then resolves to the result).
-    setImmediate(() => dispatchNotifications(payload.userId, xpResult, `payment_${payload.t}`));
+    setImmediate(() => dispatchNotifications(payload.userId, rewards, `payment_${payload.t}`));
 
     metrics.incr('payments.success');
     return { status: 'processed', paymentId };
@@ -258,13 +269,19 @@ export async function processUpgradePayment(
 
     const xpResult = await grantXpInTrx(trx, {
       userId: payload.userId,
-      amount: 1000, // delta XP for upgrade
+      amount: XP_FOR_UPGRADE,
       source: 'payment_upgrade',
       externalId: chargeId,
       description: `Апгрейд до Plus за ${payload.period}`,
     });
 
-    setImmediate(() => dispatchNotifications(payload.userId, xpResult, 'payment_upgrade'));
+    const plusScrolls = await grantPlusScrollInTrx(trx, {
+      userId: payload.userId,
+      period: payload.period,
+    });
+    const rewards = { ...xpResult, scrolls: [...(xpResult.scrolls ?? []), ...plusScrolls] };
+
+    setImmediate(() => dispatchNotifications(payload.userId, rewards, 'payment_upgrade'));
     metrics.incr('payments.success');
     return { status: 'processed', paymentId };
   });
@@ -328,7 +345,7 @@ export async function processKickstarterPayment(
 
     const xpResult = await grantXpInTrx(trx, {
       userId: payload.userId,
-      amount: 300,
+      amount: XP_FOR_KICKSTARTER_PURCHASE,
       source: 'payment_ks',
       externalId: chargeId,
       description: `Kickstarter #${payload.kickstarterId}`,

@@ -5,14 +5,14 @@ import { logger } from '../../core/observability';
 import { ensureApprovedMember } from '../../core/permissions';
 import { router } from '../../core/router';
 import { db } from '../../db/client';
-import { getScrollBalance } from '../scrolls';
+import { checkTrophies } from '../loyalty/notifications';
+import { chooseScroll, getUserScrolls, SCROLLS } from '../scrolls';
 
-import { isKsManager } from './constants';
+import { CAPTION_LIMIT, isKsManager } from './constants';
 import { formatKickstarterCard } from './format';
 import {
   adminEditKeyboard,
   catalogKeyboard,
-  DEFAULT_SCROLL_ID,
   KS_PAGE_SIZE,
   myKickstartersKeyboard,
   scrollConfirmKeyboard,
@@ -28,6 +28,7 @@ import {
   listUserKickstarters,
 } from './repo';
 import { KS_ADD_CHAIN } from './scenes/add-chain';
+import { KS_EDIT_PHOTO_SCENE_ID } from './scenes/edit-photo';
 import { KS_SEARCH_SCENE_ID } from './scenes/search';
 import { ksCallback } from './schemas';
 import { purchaseWithScroll } from './service';
@@ -39,10 +40,8 @@ const EDIT_SCENE_ID: Record<string, string> = {
   link: 'ks:edit:link',
   pledge_name: 'ks:edit:pledge_name',
   pledge_cost: 'ks:edit:pledge_cost',
+  photo: KS_EDIT_PHOTO_SCENE_ID,
 };
-
-/** Telegram photo caption limit; longer cards fall back to a text message. */
-const CAPTION_LIMIT = 1024;
 
 function onPhotoMessage(ctx: Context): boolean {
   const m = ctx.callbackQuery?.message;
@@ -218,17 +217,25 @@ export function registerKickstarterActions(): void {
           await ctx.answerCbQuery?.('Ничего не нашлось');
           return;
         }
-        const balance = await getScrollBalance(db, ctx.from.id, DEFAULT_SCROLL_ID);
-        if (balance < 1) {
-          await ctx.answerCbQuery?.(`Свитков не хватает (${balance}/1). Сперва заработай.`, {
-            show_alert: true,
-          });
+        const held = await getUserScrolls(db, ctx.from.id);
+        const choice = chooseScroll({
+          cost: ks.cost,
+          balances: Object.fromEntries(held.map((item) => [item.scrollId, item.amount])),
+        });
+        if (!choice.ok) {
+          await ctx.answerCbQuery?.(
+            choice.reason === 'too_weak'
+              ? `Простой свиток берёт кикстартеры до ${SCROLLS.common.capStars}⭐. На этот нужен редкий.`
+              : 'Свитков нет. Простой даёт каждый расширенный месяц, редкий — новая ступень ранга.',
+            { show_alert: true },
+          );
           return;
         }
+        const left = held.find((item) => item.scrollId === choice.kind)?.amount ?? 0;
         await ctx.answerCbQuery?.();
         await dropMessage(c);
         await c.reply(
-          `${formatKickstarterCard(ks)}\n\n🎟 Отдашь 1 свиток за этот кикстартер? В сумке у тебя: ${balance}. Назад свиток не отдам.`,
+          `${formatKickstarterCard(ks)}\n\n🎟 Отдашь ${SCROLLS[choice.kind].title.toLowerCase()} за этот кикстартер? Таких у тебя: ${left}. Назад свиток не отдам.`,
           { parse_mode: 'HTML', ...scrollConfirmKeyboard(ks) },
         );
         break;
@@ -238,18 +245,20 @@ export function registerKickstarterActions(): void {
         const result = await purchaseWithScroll({
           userId: ctx.from.id,
           kickstarterId: payload.id,
-          scrollId: DEFAULT_SCROLL_ID,
         });
         if (result.status === 'not_found') {
           await ctx.answerCbQuery?.('Не найден');
           return;
         }
         if (result.status === 'insufficient_scrolls') {
-          await ctx.answerCbQuery?.(`Не хватает свитков (${result.available}/${result.required})`, {
-            show_alert: true,
-          });
+          await ctx.answerCbQuery?.('Свитков не осталось', { show_alert: true });
           return;
         }
+        if (result.status === 'scroll_too_weak') {
+          await ctx.answerCbQuery?.('На этот кикстартер нужен редкий свиток', { show_alert: true });
+          return;
+        }
+        if (result.status === 'purchased') checkTrophies(ctx.from.id, 'kickstarter_purchase');
         if (result.status === 'already_owned' || result.status === 'purchased') {
           for (const fileId of result.fileIds) {
             try {

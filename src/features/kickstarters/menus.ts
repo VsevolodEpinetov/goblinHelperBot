@@ -8,9 +8,6 @@ import { formatKickstarterShort } from './format';
 import type { KickstarterRow } from './repo';
 import { ksCallback } from './schemas';
 
-/** Pick a scroll the user wants to spend; assume one default scroll id "kickstarter" for v2. */
-const DEFAULT_SCROLL_ID = 'kickstarter';
-
 export const KS_PAGE_SIZE = 8;
 
 type KsListItem = Pick<KickstarterRow, 'id' | 'name' | 'cost'>;
@@ -204,6 +201,12 @@ export function adminEditKeyboard(
         router.encode(ksCallback, { a: 'ksEdit', id: ks.id, f: 'pledge_cost' }),
       ),
     ],
+    [
+      Markup.button.callback(
+        '🖼 Фото',
+        router.encode(ksCallback, { a: 'ksEdit', id: ks.id, f: 'photo' }),
+      ),
+    ],
     [Markup.button.callback('« К карточке', router.encode(ksCallback, { a: 'ksView', id: ks.id }))],
   ]);
 }
@@ -228,5 +231,3 @@ export function kickstarterPromoKeyboard(
     ],
   ]);
 }
-
-export { DEFAULT_SCROLL_ID };

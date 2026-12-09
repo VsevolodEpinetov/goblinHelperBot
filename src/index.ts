@@ -9,13 +9,14 @@ import { errorMiddleware } from './core/middleware/error';
 import { loggerMiddleware } from './core/middleware/logger';
 import { rbacMiddleware } from './core/middleware/rbac';
 import { userTrackerMiddleware } from './core/middleware/user-tracker';
-import { createXpOnMessage } from './core/middleware/xp-on-message';
+import { CHAT_XP_LIMITS, createXpOnMessage } from './core/middleware/xp-on-message';
 import { logger } from './core/observability';
 import { connectRedis, disconnectRedis, redis } from './core/redis';
 import { router } from './core/router';
 import { sessionMiddleware } from './core/sessions';
 import { db } from './db/client';
 import * as adminFeature from './features/admin';
+import * as autopilotFeature from './features/autopilot';
 import * as commonFeature from './features/common';
 import * as invitationsFeature from './features/invitations';
 import { getKickstarterScenes, register as registerKickstarters } from './features/kickstarters';
@@ -68,8 +69,9 @@ async function main(): Promise<void> {
         // level-ups, which used to pass silently for chat activity.
         dispatchNotifications(userId, result, 'message_activity');
       },
-      dailyLimit: 7,
-      weeklyLimit: 52,
+      xpPerMessage: CHAT_XP_LIMITS.perMessage,
+      dailyLimit: CHAT_XP_LIMITS.daily,
+      weeklyLimit: CHAT_XP_LIMITS.weekly,
       allowedChatIds: mainGroupId ? [Number(mainGroupId)] : [],
     }),
   );
@@ -94,9 +96,22 @@ async function main(): Promise<void> {
   onboardingFeature.register(bot);
   invitationsFeature.register(bot);
   adminFeature.register(bot);
+  // Автопилот вешает обработчики всегда (в том числе лог чата, который нужен
+  // и без него), а петлю поднимает только при AUTOPILOT_ENABLED и ключе модели.
+  autopilotFeature.register(bot);
+
+  // Telegraf's default handler prints unhandled errors and moves on; route
+  // them through our logger instead, which is what feeds GlitchTip.
+  bot.catch((err, ctx) => {
+    logger.error(
+      { err, updateType: ctx.updateType, userId: ctx.from?.id, chatId: ctx.chat?.id },
+      'unhandled error in update handler',
+    );
+  });
 
   const stop = async (signal: NodeJS.Signals): Promise<void> => {
     logger.info({ signal }, 'Stopping bot');
+    autopilotFeature.stop();
     try {
       bot.stop(signal);
     } catch {
@@ -111,11 +126,24 @@ async function main(): Promise<void> {
   process.once('SIGINT', () => void stop('SIGINT'));
   process.once('SIGTERM', () => void stop('SIGTERM'));
 
+  // A rejection nobody awaited, and an exception that reaches the top, both
+  // die silently in the logs otherwise. Report, then let Node's default
+  // semantics stand: the process goes down on an uncaught exception.
+  process.on('unhandledRejection', (reason) => {
+    logger.error({ err: reason }, 'unhandled promise rejection');
+  });
+  process.on('uncaughtException', (err) => {
+    logger.fatal({ err }, 'uncaught exception — exiting');
+    setTimeout(() => process.exit(1), 1_000);
+  });
+
   await bot.launch(() => {
     logger.info({ username: bot.botInfo?.username }, 'Bot online');
     // Active probe AFTER launch (needs the API + botInfo): verifies the
     // configured chats/topics actually exist and the bot is admin where it
     // must be, alerting the admin chat on failures.
+    // Петля автопилота стартует после launch: ей нужен живой telegram-клиент.
+    autopilotFeature.start(bot);
     const botId = bot.botInfo?.id;
     if (botId) {
       void reportConfigHealthOnBoot(bot.telegram, fc, botId).catch((err) =>

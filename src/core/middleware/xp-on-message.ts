@@ -33,6 +33,9 @@ function weekKey(userId: number): string {
 const DAY_SECONDS = 86_400;
 const WEEK_SECONDS = 7 * 86_400;
 
+/** Chat XP caps; shared with the mini-app so the rank ladder shows the real limits. */
+export const CHAT_XP_LIMITS = { perMessage: 1, daily: 7, weekly: 52 } as const;
+
 export function createXpOnMessage(opts: Options): MiddlewareFn<Context> {
   const xpPerMessage = opts.xpPerMessage ?? 1;
   const allowed = new Set(opts.allowedChatIds);

@@ -115,4 +115,26 @@ describe('payments.repo', () => {
     const rows = await listForUser(db, 1);
     expect(rows[0]!.status).toBe('failed');
   });
+
+  // Regression: a kickstarter purchase carries no period. The legacy production
+  // table had `period` NOT NULL, so every Stars-paid kickstarter blew up inside
+  // the transaction — money charged, nothing granted. Migration 029 relaxes it.
+  it('insertPending accepts a period-less kickstarter payment', async () => {
+    const id = await insertPending(db, {
+      userId: 1,
+      type: 'ks',
+      subscriptionType: null,
+      period: null,
+      amount: 97,
+      currency: 'XTR',
+      invoiceMessageId: null,
+      isUpgrade: false,
+      source: 'stars',
+    });
+    await markCompleted(db, id, 'charge_ks');
+    const row = await findByChargeId(db, 'charge_ks');
+    expect(row).toBeDefined();
+    expect(row!.period).toBeNull();
+    expect(row!.status).toBe('completed');
+  });
 });

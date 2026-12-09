@@ -10,12 +10,14 @@ import { linkScene } from './scenes/add/link';
 import { nameScene } from './scenes/add/name';
 import { photosScene } from './scenes/add/photos';
 import { reviewScene } from './scenes/add/review';
+import { editPhotoScene } from './scenes/edit-photo';
 import { ALL_EDIT_SCENES } from './scenes/edit-scenes';
 import { ksSearchScene } from './scenes/search';
 
 export function getKickstarterScenes(): Scenes.BaseScene<Scenes.SceneContext>[] {
   return [
     ...ALL_EDIT_SCENES,
+    editPhotoScene,
     nameScene,
     creatorScene,
     linkScene,

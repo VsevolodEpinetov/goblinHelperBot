@@ -2,8 +2,11 @@ import { bot } from '../../core/bot';
 import { featureConfig } from '../../core/config';
 import { logger } from '../../core/observability';
 import { db } from '../../db/client';
+import { ACHIEVEMENTS, isKnownAchievement } from '../../shared/achievements';
 import { escapeHtml, formatUserDisplay } from '../../shared/format';
 import { tierByName } from '../../shared/loyalty-config';
+import { awardDueTrophies, trophiesForSource } from '../achievements/auto';
+import { SCROLLS, type ScrollKind } from '../scrolls/rewards';
 
 import { getUserBasic } from './repo';
 import type { GrantXpResult, LevelUpEvent } from './service';
@@ -108,6 +111,21 @@ export async function sendLevelUpNotification(userId: number, event: LevelUpEven
   }
 }
 
+/** Свиток лёг в инвентарь: личкой, с подсказкой, что он берёт. */
+export async function sendScrollNotification(userId: number, kinds: ScrollKind[]): Promise<void> {
+  const lines = kinds.map((kind) => {
+    const cap = SCROLLS[kind].capStars;
+    return `📜 В инвентарь лёг <b>${SCROLLS[kind].title.toLowerCase()}</b> — ${
+      cap === null ? 'берёт любой кикстартер' : `берёт кикстартер до ${cap}⭐`
+    }.`;
+  });
+  try {
+    await bot.telegram.sendMessage(userId, lines.join('\n'), { parse_mode: 'HTML' });
+  } catch (err) {
+    logger.debug({ err, userId }, 'sendScrollNotification DM failed');
+  }
+}
+
 /** Fire-and-forget convenience wrapper used by feature callers. */
 export function dispatchNotifications(userId: number, result: GrantXpResult, source: string): void {
   void (async () => {
@@ -116,5 +134,33 @@ export function dispatchNotifications(userId: number, result: GrantXpResult, sou
     } else {
       await sendXpGainNotification(userId, result, source);
     }
+    if (result.scrolls?.length) await sendScrollNotification(userId, result.scrolls);
   })().catch((err) => logger.warn({ err, userId, source }, 'dispatchNotifications failed'));
+  checkTrophies(userId, source);
+}
+
+/**
+ * Проверить трофеи, к которым ведёт этот источник опыта, и поздравить с новыми.
+ * Отдельно от опыта: выкуп свитком опыт не объявляет, а трофей проверить надо.
+ */
+export function checkTrophies(userId: number, source: string): void {
+  const keys = trophiesForSource(source);
+  if (keys.length === 0) return;
+  void (async () => {
+    const granted = await awardDueTrophies(db, { userId, keys });
+    for (const key of granted) await sendTrophyNotification(userId, key);
+  })().catch((err) => logger.warn({ err, userId, source }, 'checkTrophies failed'));
+}
+
+export async function sendTrophyNotification(userId: number, key: string): Promise<void> {
+  const title = isKnownAchievement(key) ? ACHIEVEMENTS[key].displayName : key;
+  try {
+    await bot.telegram.sendMessage(
+      userId,
+      `🏅 Новый трофей: <b>${escapeHtml(title)}</b>. Его печать можно повесить рядом с именем — в профиле логова, блок «Облик».`,
+      { parse_mode: 'HTML' },
+    );
+  } catch (err) {
+    logger.debug({ err, userId, key }, 'sendTrophyNotification DM failed');
+  }
 }

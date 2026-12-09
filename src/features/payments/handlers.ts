@@ -12,7 +12,20 @@ import { getSubscriptionStatus } from '../subscriptions/repo';
 
 import { deliverAccessKeys } from './invite-delivery';
 import type { PaymentPayloadT } from './schemas';
-import { accessGroupForPayload, decodePayload, processSuccessfulPayment } from './service';
+import {
+  accessGroupForPayload,
+  decodePayload,
+  processSuccessfulPayment,
+  type ProcessResult,
+} from './service';
+
+/** The `successful_payment` payload Telegram attaches to the message. */
+interface SuccessfulPayment {
+  invoice_payload: string;
+  total_amount: number;
+  currency: string;
+  telegram_payment_charge_id: string;
+}
 
 /** Reason to reject the pre-checkout with, or null when the purchase is valid. */
 async function precheckoutRejectionReason(payload: PaymentPayloadT): Promise<string | null> {
@@ -86,24 +99,38 @@ export function registerPaymentHandlers(bot: Telegraf): void {
   });
 
   bot.on('successful_payment', async (ctx) => {
-    const sp = (
-      ctx.message as {
-        successful_payment?: {
-          invoice_payload: string;
-          total_amount: number;
-          currency: string;
-          telegram_payment_charge_id: string;
-        };
-      }
-    ).successful_payment;
+    const sp = (ctx.message as { successful_payment?: SuccessfulPayment }).successful_payment;
     if (!sp) return;
+
+    // Telegram never redelivers a successful_payment update, so anything that
+    // throws here leaves the buyer charged. The two halves need OPPOSITE
+    // recoveries, which is why they sit in separate try blocks:
+    //
+    //   processSuccessfulPayment is a single DB transaction. If it throws, it
+    //   rolled back and nothing at all was granted — so the charge is ours to
+    //   give back. Refund automatically instead of parking the buyer in the
+    //   совет's manual queue.
+    //
+    //   applyPaymentResult is delivery (files, invite keys, confirmations). By
+    //   then the payment is committed and the buyer owns what they paid for; a
+    //   refund would claw back a legitimate purchase. Alert, never refund.
+    let result: ProcessResult;
     try {
-      await handleSuccessfulPayment(ctx, sp);
+      result = await processSuccessfulPayment(
+        sp.invoice_payload,
+        sp.total_amount,
+        sp.currency,
+        sp.telegram_payment_charge_id,
+      );
     } catch (err) {
-      // Telegram never redelivers a successful_payment update: if processing
-      // throws, the Stars are charged but nothing is granted. Log everything
-      // needed for manual recovery and alert the совет.
-      metrics.incr('payments.process_failed');
+      await refundAfterProcessingFailure(ctx, sp, err);
+      return;
+    }
+
+    try {
+      await applyPaymentResult(ctx, sp, result);
+    } catch (err) {
+      metrics.incr('payments.delivery_failed');
       logger.error(
         {
           err,
@@ -112,42 +139,26 @@ export function registerPaymentHandlers(bot: Telegraf): void {
           amount: sp.total_amount,
           currency: sp.currency,
         },
-        'successful_payment processing FAILED — needs manual handling',
+        'successful_payment delivery FAILED — payment recorded, hand over manually',
       );
-      const adminChat = featureConfig().adminNotificationsChat;
-      if (adminChat) {
-        try {
-          await ctx.telegram.sendMessage(
-            adminChat,
-            `⚠️ Платёж принят, но не обработан — нужно разгрести руками.\nПользователь: ${ctx.from?.id ?? '—'}\ncharge_id: ${sp.telegram_payment_charge_id}\npayload: ${sp.invoice_payload}\nСумма: ${sp.total_amount} ${sp.currency}`,
-          );
-        } catch (alertErr) {
-          logger.error({ alertErr }, 'failed to alert admins about stuck payment');
-        }
-      }
+      await alertAdmins(
+        ctx,
+        sp,
+        'Платёж записан, а выдача сорвалась — выдать руками. Возврат НЕ делать: покупка уже записана.',
+      );
       await sendUserConfirmation(
         ctx,
-        '🪙 Звёзды дошли, но в записях что-то не то. Совет уже в курсе — разберут руками, своё получишь.',
+        '🪙 Звёзды в казне, добыча записана — а вот выдать её сорвалось. Совет уже в курсе, своё получишь.',
       );
     }
   });
 }
 
-async function handleSuccessfulPayment(
+async function applyPaymentResult(
   ctx: Context,
-  sp: {
-    invoice_payload: string;
-    total_amount: number;
-    currency: string;
-    telegram_payment_charge_id: string;
-  },
+  sp: SuccessfulPayment,
+  result: ProcessResult,
 ): Promise<void> {
-  const result = await processSuccessfulPayment(
-    sp.invoice_payload,
-    sp.total_amount,
-    sp.currency,
-    sp.telegram_payment_charge_id,
-  );
   switch (result.status) {
     case 'processed': {
       const payload = decodePayload(sp.invoice_payload);
@@ -204,12 +215,13 @@ async function handleSuccessfulPayment(
   }
 }
 
+/** Refund a Stars charge and tell the buyer why. Returns whether it went through. */
 async function issueRefund(
   ctx: Context,
   userId: number,
   chargeId: string,
   reason: string,
-): Promise<void> {
+): Promise<boolean> {
   try {
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     await (ctx.telegram as any).refundStarPayment(userId, chargeId);
@@ -223,12 +235,14 @@ async function issueRefund(
     } catch (notifyErr) {
       logger.debug({ notifyErr, userId }, 'refund notification DM failed');
     }
+    return true;
   } catch (err) {
     metrics.incr('payments.refund_failed');
     logger.error(
       { err, userId, chargeId, reason },
       'star payment refund FAILED — needs manual handling',
     );
+    return false;
   }
 }
 
@@ -260,5 +274,64 @@ async function deliverKickstarterFiles(ctx: Context, kickstarterId: number): Pro
     );
   } catch (err) {
     logger.error({ err, kickstarterId }, 'deliverKickstarterFiles failed');
+  }
+}
+
+/**
+ * Recovery for a payment that died inside `processSuccessfulPayment`. That call
+ * is a single transaction, so a throw means it rolled back: no payment row, no
+ * access, no XP — the buyer holds nothing. Returning the Stars is therefore
+ * both safe and better than parking them in the совет's manual queue.
+ */
+async function refundAfterProcessingFailure(
+  ctx: Context,
+  sp: SuccessfulPayment,
+  err: unknown,
+): Promise<void> {
+  metrics.incr('payments.process_failed');
+  logger.error(
+    {
+      err,
+      payload: sp.invoice_payload,
+      chargeId: sp.telegram_payment_charge_id,
+      amount: sp.total_amount,
+      currency: sp.currency,
+    },
+    'successful_payment processing FAILED — nothing granted, refunding',
+  );
+  const refunded = ctx.from
+    ? await issueRefund(
+        ctx,
+        ctx.from.id,
+        sp.telegram_payment_charge_id,
+        'запись в книгу сорвалась, добыча не легла. Возьми заново — если опять сорвётся, совет уже предупреждён',
+      )
+    : false;
+  await alertAdmins(
+    ctx,
+    sp,
+    refunded
+      ? 'Платёж не обработан — звёзды вернул сам, выдавать ничего не нужно.'
+      : 'Платёж не обработан И возврат не прошёл — разгрести руками.',
+  );
+  if (!refunded) {
+    await sendUserConfirmation(
+      ctx,
+      '🪙 Звёзды дошли, но в записях что-то не то. Совет уже в курсе — разберут руками, своё получишь.',
+    );
+  }
+}
+
+/** Report a payment that needs the совет's eyes, with everything needed to act. */
+async function alertAdmins(ctx: Context, sp: SuccessfulPayment, headline: string): Promise<void> {
+  const adminChat = featureConfig().adminNotificationsChat;
+  if (!adminChat) return;
+  try {
+    await ctx.telegram.sendMessage(
+      adminChat,
+      `⚠️ ${headline}\nПользователь: ${ctx.from?.id ?? '—'}\ncharge_id: ${sp.telegram_payment_charge_id}\npayload: ${sp.invoice_payload}\nСумма: ${sp.total_amount} ${sp.currency}`,
+    );
+  } catch (alertErr) {
+    logger.error({ alertErr }, 'failed to alert admins about stuck payment');
   }
 }

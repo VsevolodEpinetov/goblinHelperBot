@@ -1,11 +1,49 @@
 import pinoLib, { type Logger } from 'pino';
 
 import { getConfig } from './config';
+import { capture } from './error-reporting';
 
 const cfg = getConfig();
 
+/** pino levels: 50 is `error`, 60 is `fatal`. Both go to the error tracker. */
+const ERROR_LEVEL = 50;
+const FATAL_LEVEL = 60;
+
+/**
+ * Mirror one error-level log into GlitchTip. Pino hands the hook its raw
+ * arguments, so the shapes are `(mergeObject, message)` or `(message)` — and
+ * `err` is still a live Error here, not yet serialised.
+ */
+function forwardToTracker(args: unknown[], level: number): void {
+  const severity = level >= FATAL_LEVEL ? 'fatal' : 'error';
+  const [first, second] = args;
+  if (typeof first === 'object' && first !== null) {
+    const { err, ...extra } = first as Record<string, unknown>;
+    capture({
+      err,
+      message: typeof second === 'string' ? second : undefined,
+      extra,
+      level: severity,
+    });
+    return;
+  }
+  capture({ message: typeof first === 'string' ? first : undefined, level: severity });
+}
+
 export const logger: Logger = pinoLib({
   level: cfg.logLevel,
+  hooks: {
+    logMethod(args, method, level) {
+      if (level >= ERROR_LEVEL) {
+        try {
+          forwardToTracker(args as unknown[], level);
+        } catch {
+          // A broken tracker must never take logging down with it.
+        }
+      }
+      return method.apply(this, args);
+    },
+  },
   transport:
     cfg.nodeEnv === 'development'
       ? { target: 'pino-pretty', options: { colorize: true, translateTime: 'SYS:standard' } }

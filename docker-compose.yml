@@ -1,0 +1,68 @@
+# Запуск логова на VDS.
+#
+# Образ не собираем: `node_modules` уже стоят на хосте вместе со скомпилированным
+# нативным `canvas`, а сборка образа на 4 ГБ упирается в память. Поэтому берём
+# официальный node и монтируем каталог проекта.
+#
+# `network_mode: host` — потому что Postgres и Redis слушают на 127.0.0.1
+# самого хоста, и это единственные входящие зависимости бота. Наружу бот только
+# ходит сам (long polling к Telegram), портов не открывает.
+#
+#   docker compose up -d bot        # поднять бота
+#   docker compose logs -f bot      # смотреть логи
+#   docker compose stop bot         # остановить
+#
+# persona и scout намеренно НЕ поднимаются вместе с ботом: их включают вручную
+# и только после того, как голос откалиброван на постах.
+
+services:
+  bot:
+    image: node:22-bookworm
+    container_name: goblin-bot
+    working_dir: /app
+    network_mode: host
+    init: true
+    restart: unless-stopped
+    volumes:
+      - /opt/projects/goblin-bot:/app
+    env_file: .env
+    command: node dist/index.js
+    logging:
+      driver: json-file
+      options: { max-size: '10m', max-file: '5' }
+
+  # Голос Шефа в группе. Поднимать ТОЛЬКО после PERSONA_ENABLED=true и логина:
+  #   npm run mtproto:login persona
+  persona:
+    image: node:22-bookworm
+    container_name: goblin-persona
+    working_dir: /app
+    network_mode: host
+    init: true
+    restart: unless-stopped
+    profiles: ['persona']
+    volumes:
+      - /opt/projects/goblin-bot:/app
+    env_file: .env
+    command: node dist/persona/index.js
+    logging:
+      driver: json-file
+      options: { max-size: '10m', max-file: '5' }
+
+  # Разведка внешних каналов, отдельный номер. Только чтение.
+  #   npm run mtproto:login scout
+  scout:
+    image: node:22-bookworm
+    container_name: goblin-scout
+    working_dir: /app
+    network_mode: host
+    init: true
+    restart: unless-stopped
+    profiles: ['scout']
+    volumes:
+      - /opt/projects/goblin-bot:/app
+    env_file: .env
+    command: node dist/scout/index.js
+    logging:
+      driver: json-file
+      options: { max-size: '10m', max-file: '5' }

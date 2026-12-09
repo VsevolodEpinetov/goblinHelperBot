@@ -120,6 +120,10 @@ async function submitProof(
       isUpgrade: false,
       source: 'sbp',
     }));
+  // Скриншот нужен админке: без него совет решал бы только по карточке в чате.
+  await db('payment_tracking')
+    .where('id', paymentId)
+    .update({ proof_file_id: file.fileId, proof_is_document: file.asDocument });
 
   try {
     const extra = {

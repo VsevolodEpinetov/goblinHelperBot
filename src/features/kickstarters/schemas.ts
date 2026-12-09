@@ -15,7 +15,10 @@ export const ksCallback = z.discriminatedUnion('a', [
   z.object({
     a: z.literal('ksEdit'),
     id: z.number().int(),
-    f: z.enum(['name', 'creator', 'cost', 'pledge_name', 'pledge_cost', 'link']),
+    // 'photo' is not a column on `kickstarters` like the rest — it edits the
+    // card's picture in `kickstarter_photos` — but it is the same admin-menu
+    // entry, so it rides the same callback.
+    f: z.enum(['name', 'creator', 'cost', 'pledge_name', 'pledge_cost', 'link', 'photo']),
   }),
   z.object({ a: z.literal('ksAdminMenu'), id: z.number().int() }),
   z.object({ a: z.literal('ksAdd') }),

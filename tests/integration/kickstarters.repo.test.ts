@@ -10,6 +10,7 @@ import {
   listKickstarters,
   listUserKickstarters,
   recordPurchase,
+  replaceKickstarterPhoto,
   updateKickstarterField,
 } from '../../src/features/kickstarters/repo';
 
@@ -142,5 +143,40 @@ describe('kickstarters.repo', () => {
     const rows = await listKickstarters(db);
     expect(rows[0]!.id).toBe(id2);
     expect(rows[1]!.id).toBe(id1);
+  });
+
+  it('replaceKickstarterPhoto leaves exactly one photo, even over legacy rows', async () => {
+    const id = await createKickstarter(db, {
+      name: 'Photo swap',
+      creator: 'Someone',
+      cost: 100,
+      pledgeName: null,
+      pledgeCost: null,
+      link: null,
+      photoFileIds: ['old_a', 'old_b'], // a legacy row can carry several
+      fileFileIds: [],
+    });
+
+    await replaceKickstarterPhoto(db, id, 'fresh');
+
+    const photos = await getKickstarterPhotos(db, id);
+    expect(photos).toEqual([{ ord: 1, fileId: 'fresh' }]);
+  });
+
+  it('replaceKickstarterPhoto sets a photo on a kickstarter that had none', async () => {
+    const id = await createKickstarter(db, {
+      name: 'No photo yet',
+      creator: null,
+      cost: 0,
+      pledgeName: null,
+      pledgeCost: null,
+      link: null,
+      photoFileIds: [],
+      fileFileIds: [],
+    });
+
+    await replaceKickstarterPhoto(db, id, 'first');
+
+    expect(await getKickstarterPhotos(db, id)).toEqual([{ ord: 1, fileId: 'first' }]);
   });
 });

@@ -38,6 +38,14 @@ describe('xp', () => {
       expect(rank.xpToNextLevel).toBe(500);
     });
 
+    it('counts xp to the next tier from its first point on the last level', () => {
+      // Silver ends at 9999; reaching gold means getting to 10000.
+      const rank = computeRank(9800);
+      expect(rank.level).toBe(10);
+      expect(rank.xpToNextLevel).toBe(200);
+      expect(9800 + rank.xpToNextLevel).toBe(rank.nextTierXp);
+    });
+
     it('handles the legend tier (open-ended)', () => {
       // legend: starts at 160000, levelStep 10000
       // 175000 xp → 15000 into tier → level 2; 5000 xp into level

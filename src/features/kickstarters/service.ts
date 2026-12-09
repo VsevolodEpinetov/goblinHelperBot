@@ -1,7 +1,13 @@
 import { logger } from '../../core/observability';
 import { db, type DbConn } from '../../db/client';
 import { grantXpInTrx } from '../loyalty';
-import { InsufficientScrollsError, useScrollInTrx } from '../scrolls';
+import {
+  chooseScroll,
+  getUserScrolls,
+  InsufficientScrollsError,
+  type ScrollKind,
+  useScrollInTrx,
+} from '../scrolls';
 
 import {
   getKickstarterById,
@@ -38,22 +44,26 @@ export function validateLink(input: string): string | null {
 }
 
 export type PurchaseScrollResult =
-  | { status: 'purchased'; kickstarter: KickstarterRow; fileIds: string[] }
+  | { status: 'purchased'; kickstarter: KickstarterRow; fileIds: string[]; spent: ScrollKind }
   | { status: 'already_owned'; kickstarter: KickstarterRow; fileIds: string[] }
   | { status: 'not_found' }
-  | { status: 'insufficient_scrolls'; scrollId: string; required: number; available: number };
+  | { status: 'insufficient_scrolls'; scrollId: string; required: number; available: number }
+  /** Свитки есть, но ни один не дотягивает до цены кикстартера (Q36). */
+  | { status: 'scroll_too_weak' };
 
 /**
  * Atomic kickstarter redemption using a scroll.
  *
- * - Throws nothing on the "predictable" failure modes (not_found, already_owned, insufficient).
+ * - Throws nothing on the "predictable" failure modes (not_found, already_owned, insufficient,
+ *   too weak).
+ * - Which scroll is spent is decided here, by the kickstarter's price: the cheapest
+ *   kind whose ceiling covers it. Callers never pick the scroll themselves.
  * - Idempotent: a second call after `purchased` returns `already_owned`.
  * - Grants XP idempotently via `external_id = 'ks:<id>:user:<userId>'`.
  */
 export async function purchaseWithScroll(input: {
   userId: number;
   kickstarterId: number;
-  scrollId: string;
 }): Promise<PurchaseScrollResult> {
   return db.transaction(async (trx): Promise<PurchaseScrollResult> => {
     const ks = await getKickstarterById(trx, input.kickstarterId);
@@ -64,14 +74,18 @@ export async function purchaseWithScroll(input: {
       return { status: 'already_owned', kickstarter: ks, fileIds };
     }
 
+    const balances = Object.fromEntries(
+      (await getUserScrolls(trx, input.userId)).map((item) => [item.scrollId, item.amount]),
+    );
+    const choice = chooseScroll({ cost: ks.cost, balances });
+    if (!choice.ok) {
+      return choice.reason === 'too_weak'
+        ? { status: 'scroll_too_weak' }
+        : { status: 'insufficient_scrolls', scrollId: 'common', required: 1, available: 0 };
+    }
+
     try {
-      await useScrollInTrx(
-        trx,
-        input.userId,
-        input.scrollId,
-        1,
-        `kickstarter:${input.kickstarterId}`,
-      );
+      await useScrollInTrx(trx, input.userId, choice.kind, 1, `kickstarter:${input.kickstarterId}`);
     } catch (err) {
       if (err instanceof InsufficientScrollsError) {
         return {
@@ -100,7 +114,7 @@ export async function purchaseWithScroll(input: {
     }
 
     const fileIds = (await getKickstarterFiles(trx, input.kickstarterId)).map((f) => f.fileId);
-    return { status: 'purchased', kickstarter: ks, fileIds };
+    return { status: 'purchased', kickstarter: ks, fileIds, spent: choice.kind };
   });
 }
 

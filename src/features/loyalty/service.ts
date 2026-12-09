@@ -2,6 +2,7 @@ import { logger } from '../../core/observability';
 import type { DbConn } from '../../db/client';
 import { db } from '../../db/client';
 import { computeRank } from '../../shared/xp';
+import { grantTierScrollsInTrx, type ScrollKind } from '../scrolls/rewards';
 
 import { getUserLevel, insertXpTransaction, upsertUserLevel } from './repo';
 
@@ -42,6 +43,8 @@ export interface GrantXpResult {
   tier: string;
   level: number;
   levelUp: LevelUpEvent | null;
+  /** Свитки, выданные заодно с этим опытом: за новую ступень и за «расширенный». */
+  scrolls?: ScrollKind[];
 }
 
 /**
@@ -100,6 +103,14 @@ export async function grantXpInTrx(trx: DbConn, input: GrantXpInput): Promise<Gr
   };
   const afterSnap: RankSnapshot = { tier: rank.tier.name, level: rank.level };
   const levelUp = detectLevelUp(beforeSnap, afterSnap);
+  const scrolls =
+    levelUp?.type === 'tier'
+      ? await grantTierScrollsInTrx(trx, {
+          userId: input.userId,
+          fromTier: levelUp.fromTier,
+          toTier: levelUp.toTier,
+        })
+      : [];
 
   return {
     applied: true,
@@ -108,6 +119,7 @@ export async function grantXpInTrx(trx: DbConn, input: GrantXpInput): Promise<Gr
     tier: rank.tier.name,
     level: rank.level,
     levelUp,
+    scrolls,
   };
 }
 

@@ -2,6 +2,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { hasUserPurchased, recordPurchase } from '../kickstarters/repo';
 import { grantXpInTrx } from '../loyalty';
+import type * as Rewards from '../scrolls/rewards';
 import { getSubscriptionStatus } from '../subscriptions/repo';
 
 import { findByChargeId, insertPending, markCompleted } from './repo';
@@ -75,6 +76,10 @@ vi.mock('./repo', () => ({
 vi.mock('../subscriptions/repo', () => ({ getSubscriptionStatus: vi.fn() }));
 vi.mock('../kickstarters/repo', () => ({ hasUserPurchased: vi.fn(), recordPurchase: vi.fn() }));
 vi.mock('../loyalty', () => ({ grantXpInTrx: vi.fn(), dispatchNotifications: vi.fn() }));
+vi.mock('../scrolls/rewards', async (importOriginal) => ({
+  ...(await importOriginal<typeof Rewards>()),
+  grantPlusScrollInTrx: vi.fn().mockResolvedValue(['common']),
+}));
 
 const subPayload = { t: 'sub' as const, userId: 10, period: '2026_06', tier: 'regular' as const };
 const upgradePayload = { t: 'upgrade' as const, userId: 10, period: '2026_06' };

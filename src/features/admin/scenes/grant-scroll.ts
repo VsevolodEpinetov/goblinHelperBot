@@ -23,7 +23,7 @@ grantScrollScene.enter(async (ctx) => {
   // HTML, not Markdown: an underscore in any scroll id would open an italic
   // entity legacy Markdown never closes and Telegram would reject the send.
   await ctx.reply(
-    `📜 Какой свиток и сколько? Формат: <code>&lt;scrollId&gt; &lt;amount&gt;</code>, например <code>kickstarter 1</code>. В ходу: ${escapeHtml(
+    `📜 Какой свиток и сколько? Формат: <code>&lt;scrollId&gt; &lt;amount&gt;</code>, например <code>common 1</code>. В ходу: ${escapeHtml(
       KNOWN_SCROLL_IDS.join(', '),
     )}. Отмена — /cancel.`,
     { parse_mode: 'HTML' },

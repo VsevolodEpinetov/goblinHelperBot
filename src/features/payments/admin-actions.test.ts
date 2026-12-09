@@ -1,6 +1,8 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { dispatchNotifications, grantXpInTrx } from '../loyalty';
+import type * as Rewards from '../scrolls/rewards';
+import { grantPlusScrollInTrx } from '../scrolls/rewards';
 
 import { registerPaymentAdminActions } from './admin-actions';
 import { deliverAccessKeys } from './invite-delivery';
@@ -66,6 +68,10 @@ const h = vi.hoisted(() => {
 
 vi.mock('../../db/client', () => ({ db: h.conn }));
 vi.mock('../loyalty', () => ({ grantXpInTrx: vi.fn(), dispatchNotifications: vi.fn() }));
+vi.mock('../scrolls/rewards', async (importOriginal) => ({
+  ...(await importOriginal<typeof Rewards>()),
+  grantPlusScrollInTrx: vi.fn().mockResolvedValue(['common']),
+}));
 vi.mock('./invite-delivery', () => ({ deliverAccessKeys: vi.fn() }));
 
 type Handler = (ctx: never) => Promise<void>;
@@ -148,7 +154,12 @@ describe('payments.admin-actions sbp:confirm', () => {
       expect.anything(),
       expect.objectContaining({ userId: 7, amount: 600, externalId: 'sbp:5' }),
     );
-    expect(dispatchNotifications).toHaveBeenCalledWith(7, xpResult, 'payment_sub_sbp');
+    expect(dispatchNotifications).toHaveBeenCalledWith(
+      7,
+      { ...xpResult, scrolls: [] },
+      'payment_sub_sbp',
+    );
+    expect(grantPlusScrollInTrx).not.toHaveBeenCalled();
     expect(deliverAccessKeys).toHaveBeenCalledWith(
       expect.objectContaining({ userId: 7, period: '2026_06', types: ['regular'] }),
     );
@@ -249,6 +260,17 @@ describe('payments.admin-actions sbp:confirm', () => {
     expect(deliverAccessKeys).toHaveBeenCalledWith(
       expect.objectContaining({ types: ['regular', 'plus'] }),
     );
+
+    // A plus transfer brings a common scroll, announced together with the XP.
+    expect(grantPlusScrollInTrx).toHaveBeenCalledWith(expect.anything(), {
+      userId: 7,
+      period: '2026_06',
+    });
+    expect(dispatchNotifications).toHaveBeenCalledWith(
+      7,
+      expect.objectContaining({ scrolls: ['common'] }),
+      'payment_sub_sbp',
+    );
   });
 });
 
@@ -266,7 +288,7 @@ describe('payments.admin-actions sbp:reject', () => {
     expect(claim!.steps).toEqual([
       { method: 'where', args: [{ id: 5, status: 'pending' }] },
       { method: 'update', args: [{ status: 'failed' }] },
-      { method: 'returning', args: [['user_id', 'period']] },
+      { method: 'returning', args: [['user_id', 'period', 'subscription_type']] },
     ]);
     expect(ctx.telegram.sendMessage).toHaveBeenCalledWith(
       7,

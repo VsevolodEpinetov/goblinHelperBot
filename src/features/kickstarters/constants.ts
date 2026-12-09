@@ -33,3 +33,9 @@ export const STARS_PER_100_RUB = 77;
 export function starsPriceHint(): string {
   return `💡 Ориентир: 100 ₽ ≈ ${STARS_PER_100_RUB} ⭐`;
 }
+
+/**
+ * Telegram's caption limit for a photo message. A card longer than this can't
+ * ride along as a caption and has to be sent as a separate text message.
+ */
+export const CAPTION_LIMIT = 1024;
