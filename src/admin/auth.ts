@@ -1,15 +1,13 @@
 import { createHash, randomBytes } from 'node:crypto';
 
 import { redis } from '../core/redis';
-import { db } from '../db/client';
-import { getRolesForUser } from '../db/repos/user-roles';
 
 /**
  * Вход в админку — одноразовой ссылкой от бота, паролей нет.
  *
- * Человек называет себя (@юзернейм или id), бот присылает ему в личку ссылку
- * с одноразовым токеном, ссылка меняется на сессию. Ответ на просьбу о ссылке
- * всегда один и тот же: по нему не узнать, кто в совете, а кто нет.
+ * Человек пишет боту /login в личку — Telegram уже подтвердил, кто он. Совету бот
+ * отвечает ссылкой с одноразовым токеном, ссылка меняется на сессию. Остальным
+ * бот молчит, будто команды нет: по ответу не узнать, кто в совете.
  *
  * Стенд и прод делят один Redis, поэтому ключи разведены по id бота: сессия
  * стенда на проде не откроется.
@@ -37,18 +35,6 @@ const userSessionsKey = (userId: number) => `${namespace}:sessions:${userId}`;
  */
 export function accessFor(roles: readonly string[]): Access | null {
   return roles.includes('super') ? 'council' : null;
-}
-
-export async function findCouncilMember(who: string): Promise<number | null> {
-  const query = who.trim().replace(/^@/, '');
-  if (!query) return null;
-  const asId = /^\d{3,20}$/.test(query) ? Number(query) : null;
-  const user = asId
-    ? await db('users').where('id', asId).first('id')
-    : await db('users').whereRaw('lower(username) = lower(?)', [query]).first('id');
-  if (!user) return null;
-  const userId = Number(user.id);
-  return accessFor(await getRolesForUser(db, userId)) ? userId : null;
 }
 
 export async function createLoginToken(userId: number): Promise<string> {
@@ -103,14 +89,9 @@ export async function dropAllSessions(userId: number): Promise<void> {
   await redis.del(userSessionsKey(userId));
 }
 
-/** Не больше `max` попыток за окно; true — можно. */
-export async function withinLimit(input: {
-  key: string;
-  max: number;
-  windowSeconds: number;
-}): Promise<boolean> {
-  const key = `${namespace}:limit:${input.key}`;
-  const count = await redis.incr(key);
-  if (count === 1) await redis.expire(key, input.windowSeconds);
-  return count <= input.max;
+export function loginLinkText(adminUrl: string, token: string): string {
+  return `🔐 Вход в совет логова:
+${adminUrl}/#enter=${token}
+
+Ссылка одноразовая и живёт 10 минут.`;
 }

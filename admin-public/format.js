@@ -18,6 +18,29 @@ export function periodShift(period, months) {
   return `${date.getUTCFullYear()}_${String(date.getUTCMonth() + 1).padStart(2, '0')}`;
 }
 
+/** Месяцы человека по периодам: период → тарифы, обычный раньше расширенного. */
+export function monthsByPeriod(months) {
+  const byPeriod = new Map();
+  for (const { period, tier } of months) byPeriod.set(period, [...(byPeriod.get(period) ?? []), tier]);
+  for (const tiers of byPeriod.values()) tiers.sort((left, right) => (left === 'regular' ? -1 : right === 'regular' ? 1 : 0));
+  return byPeriod;
+}
+
+/**
+ * Что ещё можно выдать: месяцы от «через два» назад до 2019 года. Месяц с расширенным
+ * открыт целиком и в список не идёт; с одним обычным — идёт, но выдать можно только расширенный.
+ */
+export function grantChoices(currentPeriod, months) {
+  const owned = monthsByPeriod(months);
+  const choices = [];
+  for (let period = periodShift(currentPeriod, 2); period >= '2019_01'; period = periodShift(period, -1)) {
+    const tiers = owned.get(period) ?? [];
+    if (tiers.includes('plus')) continue;
+    choices.push({ period, plusOnly: tiers.includes('regular') });
+  }
+  return choices;
+}
+
 export const tierLabel = (tier) => ({ regular: 'обычный', plus: 'расширенный' })[tier] ?? tier;
 export const rub = (amount) => `${number(amount)} ₽`;
 export const money = (amount, currency) =>

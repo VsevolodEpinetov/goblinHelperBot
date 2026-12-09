@@ -1,7 +1,6 @@
 import { z } from 'zod';
 
 import { bot } from '../core/bot';
-import { logger } from '../core/observability';
 import { db } from '../db/client';
 import { getRolesForUser } from '../db/repos/user-roles';
 import { listAudit, recordAudit, type AuditKind } from '../features/audit';
@@ -18,12 +17,9 @@ import {
 import {
   accessFor,
   consumeLoginToken,
-  createLoginToken,
   createSession,
   dropSession,
-  findCouncilMember,
   readSession,
-  withinLimit,
   type Access,
 } from './auth';
 import {
@@ -92,48 +88,8 @@ const AUDIT_KINDS = [
   'access',
 ] as const;
 
-const LOGIN_LIMIT = { perPerson: 3, perAddress: 20, windowSeconds: 10 * 60 };
-
-export function buildRoutes(input: { adminUrl: string }): Record<string, Handler> {
+export function buildRoutes(): Record<string, Handler> {
   return {
-    /**
-     * Просьба о ссылке входа. Ответ всегда одинаковый — есть такой человек в совете
-     * или нет: иначе форма входа стала бы справочником по составу совета.
-     */
-    'POST /api/login': async (ctx) => {
-      const { who } = parse(z.object({ who: z.string().min(1).max(64) }), ctx.body);
-      if (
-        !(await withinLimit({
-          key: `addr:${ctx.remoteAddress}`,
-          max: LOGIN_LIMIT.perAddress,
-          windowSeconds: LOGIN_LIMIT.windowSeconds,
-        }))
-      ) {
-        throw new HttpError(429, 'too_many', 'Слишком много попыток, подожди десять минут');
-      }
-      const userId = await findCouncilMember(who);
-      if (
-        userId &&
-        (await withinLimit({
-          key: `user:${userId}`,
-          max: LOGIN_LIMIT.perPerson,
-          windowSeconds: LOGIN_LIMIT.windowSeconds,
-        }))
-      ) {
-        const token = await createLoginToken(userId);
-        try {
-          await bot.telegram.sendMessage(
-            userId,
-            `🔐 Вход в совет логова:\n${input.adminUrl}/#enter=${token}\n\nСсылка одноразовая и живёт 10 минут. Не просил — просто не открывай.`,
-            { link_preview_options: { is_disabled: true } },
-          );
-        } catch (err) {
-          logger.warn({ err, userId }, 'admin: ссылка входа не доставлена');
-        }
-      }
-      return { body: { sent: true } };
-    },
-
     /** Ссылка из лички меняется на сессию. Токен приходит в теле, а не в адресе: в логи он не попадёт. */
     'POST /api/session': async (ctx) => {
       const { token } = parse(z.object({ token: z.string().min(20).max(100) }), ctx.body);

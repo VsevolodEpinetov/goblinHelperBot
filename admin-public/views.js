@@ -7,6 +7,7 @@ import {
   TROPHY_TITLES,
   capital,
   money,
+  monthsByPeriod,
   params,
   periodLabel,
   rub,
@@ -397,32 +398,43 @@ function memberSection(member, sub, context) {
 
 function memberMonths(member, context) {
   const { period, tier } = context.grant;
-  const alreadyOpen = member.months.some((entry) => entry.period === period && (entry.tier === tier || entry.tier === 'plus'));
+  const choice = context.grantChoice;
+  const owned = [...monthsByPeriod(member.months)];
   return html`<div class="stack">
-      <h3 class="section-title">Открытые месяцы · ${member.months.length}</h3>
+      <h3 class="section-title">Открытые месяцы · ${owned.length}</h3>
       <div class="list">
-        ${member.months.length
-          ? member.months.map(
-              (entry) => html`<div class="list-row">
-                <span class="grow">${capital(periodLabel(entry.period))}, ${tierLabel(entry.tier)}</span>
-                <button class="ops-btn ghost sm" data-action="month-revoke" data-period="${entry.period}" data-tier="${entry.tier}">${icon('minus')}Забрать</button>
-              </div>`,
+        ${owned.length
+          ? owned.map(
+              ([ownedPeriod, tiers]) => html`<div class="list-row month-head">
+                  <span class="grow">${capital(periodLabel(ownedPeriod))}</span>
+                  ${tiers.includes('plus') ? '' : html`<span class="t3">нет расширенного</span>`}
+                </div>
+                ${tiers.map(
+                  (ownedTier) => html`<div class="list-row month-tier">
+                    <span class="grow t2">${capital(tierLabel(ownedTier))}</span>
+                    <button class="ops-btn ghost sm" data-action="month-revoke" data-period="${ownedPeriod}" data-tier="${ownedTier}">${icon('minus')}Забрать</button>
+                  </div>`,
+                )}`,
             )
           : html`<div class="list-row t3">Ни одного месяца</div>`}
       </div>
     </div>
     <div class="stack">
       <h3 class="section-title">Выдать месяц</h3>
-      <div class="ops-field"><span class="ops-label">Месяц</span><div data-slot="period-select"></div></div>
-      <div class="ops-field"><span class="ops-label">Тариф</span>
-        <div class="ops-seg" role="group" aria-label="Тариф">
-          ${['regular', 'plus'].map((tier) => html`<button type="button" data-grant-tier="${tier}" aria-pressed="${String(context.grant.tier === tier)}">${tierLabel(tier)}</button>`)}
-        </div>
-      </div>
-      <div class="ops-line">
-        <button class="ops-btn primary" data-action="month-grant" ${alreadyOpen ? raw('disabled') : ''}>${icon('key-round')}Выдать и отправить ключ</button>
-        <span class="ops-hint">${alreadyOpen ? `${capital(periodLabel(period))} у человека уже открыт` : 'Расширенный открывает и обычный'}</span>
-      </div>
+      ${choice
+        ? html`<div class="ops-field"><span class="ops-label">Месяц</span><div data-slot="period-select"></div></div>
+            <div class="ops-field"><span class="ops-label">Тариф</span>
+              <div class="ops-seg" role="group" aria-label="Тариф">
+                ${['regular', 'plus'].map(
+                  (option) => html`<button type="button" data-grant-tier="${option}" aria-pressed="${String(tier === option)}" ${choice.plusOnly && option === 'regular' ? raw('disabled') : ''}>${tierLabel(option)}</button>`,
+                )}
+              </div>
+            </div>
+            <div class="ops-line">
+              <button class="ops-btn primary" data-action="month-grant">${icon('key-round')}Выдать и отправить ключ</button>
+              <span class="ops-hint">${choice.plusOnly ? `Обычный за ${periodLabel(period)} уже открыт` : 'Расширенный открывает и обычный'}</span>
+            </div>`
+        : html`<p class="t3">Все месяцы у человека уже открыты.</p>`}
     </div>`;
 }
 
@@ -657,14 +669,8 @@ export function loginView(state) {
   return html`<div class="login">
     <div class="login-card">
       <div class="ops-brand"><span class="ops-brand-icon">${icon('castle')}</span>Совет логова</div>
-      ${state.sent
-        ? html`<p>Если ты в совете, ссылка для входа уже в личке у бота. Она одноразовая и живёт 10 минут.</p>
-            <button class="ops-btn ghost" data-action="login-again">Прислать ещё раз</button>`
-        : html`<p class="t2">Бот пришлёт в личку одноразовую ссылку для входа.</p>
-            <form class="stack" id="login-form">
-              <label class="ops-input"><input id="login-who" name="who" autocomplete="username" placeholder="@юзернейм или id в телеграме" required /></label>
-              <button class="ops-btn primary" type="submit">${icon('send')}Прислать ссылку</button>
-            </form>`}
+      <p>Напиши боту логова <code>/login</code> в личку — он пришлёт ссылку для входа.</p>
+      <p class="t2">Ссылка одноразовая и живёт 10 минут. Бот отвечает только совету.</p>
       ${state.error ? html`<span class="ops-status danger">${icon('circle-alert')}${state.error}</span>` : ''}
     </div>
   </div>`;

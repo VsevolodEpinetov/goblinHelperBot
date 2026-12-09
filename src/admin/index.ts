@@ -35,7 +35,7 @@ async function main(): Promise<void> {
   configureAuthNamespace(bot.botInfo.id);
 
   const server = startAdminServer({
-    routes: buildRoutes({ adminUrl: ADMIN_URL }),
+    routes: buildRoutes(),
     publicDir: PUBLIC_DIR,
     host: HOST,
     aliases: ALIASES,

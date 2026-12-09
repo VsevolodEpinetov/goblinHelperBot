@@ -1,6 +1,7 @@
 import type { Scenes, Telegraf } from 'telegraf';
 
 import { registerAdminActions } from './actions';
+import { registerAdminLogin } from './login';
 import { registerAdminCommands } from './routes';
 import { addMonthScene } from './scenes/add-month';
 import { changeBalanceScene } from './scenes/change-balance';
@@ -22,5 +23,6 @@ export function getAdminScenes(): Scenes.BaseScene<Scenes.SceneContext>[] {
 
 export function register(bot: Telegraf): void {
   registerAdminCommands(bot);
+  registerAdminLogin(bot);
   registerAdminActions();
 }

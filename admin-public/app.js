@@ -1,6 +1,6 @@
 import { classes, confirmDialog, html, icon, patch, searchSelect, themeSwitch, whileBusy } from './ops.js';
 import { ApiError, get, post } from './api.js';
-import { GRANTABLE_ROLES, ROLE_LABELS, ROLE_RANK, TROPHY_TITLES, capital, params, periodLabel, periodShift, rub, tierLabel } from './format.js';
+import { GRANTABLE_ROLES, ROLE_LABELS, ROLE_RANK, TROPHY_TITLES, capital, grantChoices, params, periodLabel, rub, tierLabel } from './format.js';
 import {
   applicationDrawer,
   applicationsView,
@@ -265,7 +265,7 @@ function drawerMarkup(tab, id, listData) {
   if (tab === 'applications') return { wide: false, markup: applicationDrawer(data) };
   if (tab === 'sbp') return { wide: true, markup: sbpDrawer(data) };
   if (tab === 'members') {
-    state.grant.period ??= state.me.period;
+    const grantChoice = pickGrantChoice(data);
     const sub = params().get('sub');
     const journalPath = `/api/journal?member=${id}`;
     if (sub === 'journal') read(journalPath);
@@ -276,11 +276,27 @@ function drawerMarkup(tab, id, listData) {
         myId: state.me.id,
         myRoles: state.me.roles,
         grant: state.grant,
+        grantChoice,
         journal: cache.get(journalPath)?.items,
       }),
     };
   }
   return null;
+}
+
+// Выбор в «Выдать месяц» общий для всех карточек, поэтому у каждого человека его
+// поправляем: открытый целиком месяц не предлагаем, а где есть обычный — сразу расширенный.
+function pickGrantChoice(member) {
+  const choices = grantChoices(state.me.period, member.months);
+  const chosen =
+    choices.find((choice) => choice.period === state.grant.period) ??
+    choices.find((choice) => choice.period === state.me.period) ??
+    choices.find((choice) => choice.period < state.me.period) ??
+    choices[0] ??
+    null;
+  state.grant.period = chosen?.period ?? null;
+  if (chosen?.plusOnly) state.grant.tier = 'plus';
+  return chosen;
 }
 
 function renderDrawer(tab, listData) {
@@ -335,16 +351,18 @@ function mountSelects(tab, id) {
   }
   const periodSlot = drawer.querySelector('[data-slot="period-select"]');
   if (periodSlot) {
-    const latest = periodShift(state.me.period, 2);
-    const periods = [];
-    for (let period = latest; period >= '2019_01'; period = periodShift(period, -1)) periods.push(period);
     periodSlot.append(
       searchSelect({
-        options: periods.map((period) => ({ value: period, label: capital(periodLabel(period)) })),
+        options: grantChoices(state.me.period, member.months).map((choice) => ({
+          value: choice.period,
+          label: capital(periodLabel(choice.period)),
+          hint: choice.plusOnly ? 'нет расширенного' : undefined,
+        })),
         value: state.grant.period,
         placeholder: 'Найти месяц',
         onChange: (period) => {
           state.grant.period = period;
+          state.grant.tier = grantChoices(state.me.period, member.months).find((choice) => choice.period === period)?.plusOnly ? 'plus' : 'regular';
           render();
         },
       }),
@@ -396,10 +414,6 @@ async function runAction(button) {
     await post('/api/logout').catch(() => null);
     return showLogin();
   }
-  if (action === 'login-again') {
-    state.login = { sent: false };
-    return renderLogin();
-  }
   if (action === 'journal-more') return loadMoreJournal(button);
 
   if (action === 'application-approve' || action === 'application-reject') {
@@ -437,7 +451,8 @@ async function runAction(button) {
     return mutate(button, '/api/member/month', { id: member.id, period, tier, grant: false }, 'Месяц забран');
   }
   if (action === 'month-grant') {
-    const period = state.grant.period ?? state.me.period;
+    const period = state.grant.period;
+    if (!period) return;
     return mutate(button, '/api/member/month', { id: member.id, period, tier: state.grant.tier, grant: true }, `${capital(periodLabel(period))} выдан, ключ отправлен`);
   }
   if (action === 'scroll-grant') {
@@ -530,21 +545,6 @@ document.addEventListener('keydown', (event) => {
   navigate({ id: null, sub: null });
 });
 
-document.addEventListener('submit', async (event) => {
-  if (event.target.id !== 'login-form') return;
-  event.preventDefault();
-  const submit = event.target.querySelector('button[type="submit"]');
-  await whileBusy(submit, async () => {
-    try {
-      await post('/api/login', { who: document.getElementById('login-who').value });
-      state.login = { sent: true };
-    } catch (error) {
-      state.login = { sent: false, error: error.message };
-    }
-  });
-  renderLogin();
-});
-
 window.addEventListener('popstate', () => render());
 // Ссылка входа, открытая во вкладке, где уже висит экран входа, меняет только хеш — страница сама не перезагрузится.
 window.addEventListener('hashchange', () => {
@@ -561,12 +561,12 @@ function renderLogin() {
     root.id = 'login-root';
     document.body.append(root);
   }
-  patch(root, loginView(state.login ?? { sent: false }));
+  patch(root, loginView(state.login ?? {}));
 }
 
 function showLogin() {
   state.me = null;
-  state.login ??= { sent: false };
+  state.login ??= {};
   invalidate();
   renderLogin();
   return null;
@@ -580,7 +580,7 @@ async function enterWithLink() {
   try {
     await post('/api/session', { token: match[1] });
   } catch (error) {
-    state.login = { sent: false, error: error instanceof ApiError ? error.message : 'Не удалось войти' };
+    state.login = { error: error instanceof ApiError ? error.message : 'Не удалось войти' };
   }
 }
 
