@@ -181,7 +181,7 @@ export function buildRoutes(): Record<string, Handler> {
 
     'GET /api/sbp': guarded(async (ctx) => {
       const status = parse(
-        z.enum(['pending', 'completed', 'failed']).default('pending'),
+        z.enum(['pending', 'completed', 'failed', 'closed']).default('pending'),
         ctx.url.searchParams.get('status') ?? undefined,
       );
       const [counts, items] = await Promise.all([countSbp(), listSbp({ status })]);
@@ -218,7 +218,10 @@ export function buildRoutes(): Record<string, Handler> {
 
     'POST /api/sbp/decide': guarded(async (ctx, viewer) => {
       const body = parse(
-        z.object({ id: z.number().int().positive(), verdict: z.enum(['confirm', 'reject']) }),
+        z.object({
+          id: z.number().int().positive(),
+          verdict: z.enum(['confirm', 'reject', 'close']),
+        }),
         ctx.body,
       );
       return { body: await decideSbp({ actorId: viewer.userId, ...body }) };

@@ -16,7 +16,7 @@ import { sendTrophyNotification } from '../features/loyalty/notifications';
 import { homeRow } from '../features/onboarding/menus';
 import { approve, reject } from '../features/onboarding/service';
 import { deliverAccessKeys } from '../features/payments/invite-delivery';
-import { confirmSbp, rejectSbp } from '../features/payments/sbp-review';
+import { closeSbp, confirmSbp, rejectSbp } from '../features/payments/sbp-review';
 import { entitledTiers } from '../features/payments/service';
 import { grantMonth, revokeMonth } from '../features/subscriptions/repo';
 
@@ -47,12 +47,21 @@ export async function decideApplication(input: {
 export async function decideSbp(input: {
   actorId: number;
   id: number;
-  verdict: 'confirm' | 'reject';
+  verdict: 'confirm' | 'reject' | 'close';
 }): Promise<{ alreadyOwned: boolean }> {
   const args = { paymentId: input.id, actorId: input.actorId, telegram: bot.telegram };
-  const result = input.verdict === 'confirm' ? await confirmSbp(args) : await rejectSbp(args);
+  const result =
+    input.verdict === 'confirm'
+      ? await confirmSbp(args)
+      : input.verdict === 'reject'
+        ? await rejectSbp(args)
+        : await closeSbp(args);
   if (result.status === 'not_found') throw new HttpError(404, 'not_found', 'Перевод не найден');
-  if (result.status === 'already_completed' || result.status === 'already_rejected') {
+  if (
+    result.status === 'already_completed' ||
+    result.status === 'already_rejected' ||
+    result.status === 'already_closed'
+  ) {
     throw new HttpError(409, 'decided', ALREADY_DECIDED);
   }
   return { alreadyOwned: result.status === 'already_owned' };

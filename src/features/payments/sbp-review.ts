@@ -20,21 +20,51 @@ import { entitledTiers, xpForSubscriptionPayment } from './service';
 
 type Tier = 'regular' | 'plus';
 
+type DecidedStatus = 'already_completed' | 'already_rejected' | 'already_closed' | 'not_found';
+
 export type SbpConfirmResult =
   | { status: 'confirmed'; userId: number; period: string; tier: Tier }
   | { status: 'already_owned'; userId: number; period: string }
-  | { status: 'already_completed' | 'already_rejected' | 'not_found' };
+  | { status: DecidedStatus };
 
 export type SbpRejectResult =
   | { status: 'rejected'; userId: number; period: string }
-  | { status: 'already_completed' | 'already_rejected' | 'not_found' };
+  | { status: DecidedStatus };
 
-async function decidedStatus(
-  paymentId: number,
-): Promise<'already_completed' | 'already_rejected' | 'not_found'> {
+export type SbpCloseResult = { status: 'closed'; userId: number } | { status: DecidedStatus };
+
+async function decidedStatus(paymentId: number): Promise<DecidedStatus> {
   const existing = await db('payment_tracking').where('id', paymentId).first('status');
   if (!existing) return 'not_found';
-  return existing.status === 'completed' ? 'already_completed' : 'already_rejected';
+  if (existing.status === 'completed') return 'already_completed';
+  return existing.status === 'closed' ? 'already_closed' : 'already_rejected';
+}
+
+/**
+ * Перевод, который совет провёл руками: убрать из ждущих, ничего не выдавая
+ * и ничего не сообщая человеку. Месяц, если надо, выдают отдельно.
+ */
+export async function closeSbp(input: {
+  paymentId: number;
+  actorId: number;
+}): Promise<SbpCloseResult> {
+  const { paymentId } = input;
+  const claimed = await db('payment_tracking')
+    .where({ id: paymentId, status: 'pending' })
+    .update({ status: 'closed' })
+    .returning(['user_id', 'period', 'subscription_type']);
+  if (claimed.length === 0) return { status: await decidedStatus(paymentId) };
+
+  const row = claimed[0] as { user_id: number; period: string; subscription_type: Tier };
+  const userId = Number(row.user_id);
+  await recordAudit({
+    actorId: input.actorId,
+    kind: 'sbp',
+    action: 'sbp.close',
+    target: { type: 'member', id: userId },
+    detail: { paymentId, period: row.period, tier: row.subscription_type },
+  });
+  return { status: 'closed', userId };
 }
 
 export async function confirmSbp(input: {

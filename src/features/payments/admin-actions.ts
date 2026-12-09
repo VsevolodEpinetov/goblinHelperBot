@@ -14,6 +14,7 @@ const SBP_QUEUE_LIMIT = 10;
 const DECIDED_ANSWER = {
   already_completed: 'Уже подтверждён',
   already_rejected: 'Уже отклонён — приговор записан',
+  already_closed: 'Уже закрыт в админке без сообщения',
   not_found: 'Не найден',
 } as const;
 

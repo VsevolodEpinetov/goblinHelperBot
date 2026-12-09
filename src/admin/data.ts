@@ -152,7 +152,7 @@ export async function readApplication(id: number): Promise<ApplicationItem | nul
 
 // --- переводы СБП ---------------------------------------------------------
 
-export type SbpStatus = 'pending' | 'completed' | 'failed';
+export type SbpStatus = 'pending' | 'completed' | 'failed' | 'closed';
 
 export interface SbpItem {
   id: number;
@@ -173,7 +173,7 @@ export async function countSbp(): Promise<Record<SbpStatus, number>> {
     .groupBy('status')
     .select('status')
     .count('* as count');
-  const counts = { pending: 0, completed: 0, failed: 0 };
+  const counts = { pending: 0, completed: 0, failed: 0, closed: 0 };
   for (const row of rows)
     if (row.status in counts) counts[row.status as SbpStatus] = Number(row.count);
   return counts;

@@ -422,6 +422,12 @@ async function runAction(button) {
     if (!approve && !(await confirmDialog({ text: `Отклонить заявку ${item.person.name}? Бот сразу ответит отказом.`, confirmLabel: 'Отклонить', cancelLabel: 'Отмена' }))) return;
     return mutate(button, '/api/application/decide', { id: item.id, verdict: approve ? 'approve' : 'reject' }, approve ? 'Заявка одобрена, человеку ушло приглашение' : 'Заявка отклонена');
   }
+  if (action === 'sbp-close') {
+    const item = openItem('sbp');
+    const text = `Закрыть перевод №${item.id} от ${item.person.name} без сообщения? Человеку ничего не придёт, ${periodLabel(item.period)} сам не откроется — если проводишь руками, выдай месяц в карточке.`;
+    if (!(await confirmDialog({ text, confirmLabel: 'Закрыть', cancelLabel: 'Отмена' }))) return;
+    return mutate(button, '/api/sbp/decide', { id: item.id, verdict: 'close' }, 'Перевод закрыт, человеку ничего не ушло');
+  }
   if (action === 'sbp-confirm' || action === 'sbp-reject') {
     const item = openItem('sbp');
     const confirmIt = action === 'sbp-confirm';

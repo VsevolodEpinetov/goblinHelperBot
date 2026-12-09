@@ -24,6 +24,11 @@ function counted(value, label, count, attn) {
     <span class="${classes('ops-count', attn && count && 'attn')}">${count}</span></button>`;
 }
 
+function closedLine(item) {
+  const who = item.decided?.by?.name;
+  return html`<span class="ops-status">${icon('archive')}Закрыт без сообщения${who ? ` · ${who}` : ''}${item.decided ? `, ${clock(item.decided.at)}` : ''}</span>`;
+}
+
 function decidedLine(item, okLabel, failLabel, okStatus) {
   const ok = item.status === okStatus;
   const who = item.decided?.by?.name ?? (item.decided ? 'агент' : null);
@@ -167,6 +172,7 @@ export function sbpView(data) {
           ${counted('pending', 'Ждут', data.counts.pending, true)}
           ${counted('completed', 'Зачтены', data.counts.completed)}
           ${counted('failed', 'Не зачтены', data.counts.failed)}
+          ${counted('closed', 'Закрыты', data.counts.closed)}
         </div>
       </div>
     </div>
@@ -201,7 +207,7 @@ export function sbpDrawer(item) {
       ${closeButton}
     </div>
     <div class="ops-drawer-body">
-      ${pending ? '' : decidedLine(item, 'Зачтён', 'Не зачтён', 'completed')}
+      ${pending ? '' : item.status === 'closed' ? closedLine(item) : decidedLine(item, 'Зачтён', 'Не зачтён', 'completed')}
       ${duplicate && pending
         ? html`<span class="ops-status danger">${icon('circle-alert')}${capital(periodLabel(item.period))} у человека уже открыт — зачесть нельзя, перевод вернуть руками</span>`
         : ''}
@@ -221,7 +227,7 @@ export function sbpDrawer(item) {
       ? html`<div class="ops-drawer-foot">
           <button class="ops-btn primary" data-action="sbp-confirm" data-id="${item.id}" ${duplicate ? raw('disabled') : ''}>${icon('check')}Зачесть</button>
           <button class="ops-btn" data-action="sbp-reject" data-id="${item.id}">${icon('x')}Не зачитывать</button>
-          ${duplicate ? html`<span class="ops-hint grow">Месяц уже открыт</span>` : ''}
+          <button class="ops-btn ghost" data-action="sbp-close" data-id="${item.id}" title="Человеку ничего не придёт, месяц не откроется">${icon('archive')}Закрыть без сообщения</button>
         </div>`
       : ''}`;
 }
@@ -482,7 +488,7 @@ function memberPayments(member) {
             <span class="num t3">${payment.id}</span>
             <span class="num t2">${clock(payment.at)}</span>
             <span class="ops-cell"><div>${payment.period ? `${capital(periodLabel(payment.period))}${payment.tier ? `, ${tierLabel(payment.tier)}` : ''}` : payment.kind}</div>
-              <div class="ops-sub">${sourceLabel(payment.source)}${payment.status === 'completed' ? '' : payment.status === 'pending' ? ' · ждёт' : ' · не прошёл'}</div></span>
+              <div class="ops-sub">${sourceLabel(payment.source)}${payment.status === 'completed' ? '' : payment.status === 'pending' ? ' · ждёт' : payment.status === 'closed' ? ' · закрыт вручную' : ' · не прошёл'}</div></span>
             <span class="${classes('num right', payment.status !== 'completed' && 't3')}">${money(payment.amount, payment.currency)}</span>
           </div>`,
         )}
@@ -587,6 +593,7 @@ export function journalAction(entry) {
     'sbp.confirm': 'Зачёл перевод СБП',
     'sbp.reject': 'Не зачёл перевод СБП',
     'sbp.already_owned': 'Перевод не зачтён: месяц уже оплачен',
+    'sbp.close': 'Закрыл перевод без сообщения',
     'role.grant': role === 'banned' ? 'Заблокировал' : 'Выдал роль',
     'role.remove': role === 'banned' ? 'Разблокировал' : 'Снял роль',
     'month.grant': 'Выдал месяц',
@@ -609,6 +616,7 @@ export function journalDetail(entry) {
     case 'sbp.confirm':
       return `№${detail.paymentId} · ${month(detail.period, detail.tier)}${detail.amount ? ` · ${rub(detail.amount)}` : ''}`;
     case 'sbp.reject':
+    case 'sbp.close':
     case 'sbp.already_owned':
       return `№${detail.paymentId} · ${month(detail.period, detail.tier)}`;
     case 'role.grant':
