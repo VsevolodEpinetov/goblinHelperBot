@@ -1,0 +1,1318 @@
+/* Мини-апка логова. Без сборки: один файл, ES2020, никаких зависимостей.
+   Сборщик сюда не затащен намеренно — на сервере мало памяти, а экранов пока
+   немного. Когда их станет больше, это первое, что поедет на Vite. */
+
+(function () {
+  'use strict';
+
+  var tg = window.Telegram && window.Telegram.WebApp;
+  var state = { token: null, me: null, shelf: null, tab: 'shelf', raids: [], raidId: null };
+
+  var screen = document.getElementById('screen');
+
+  // Пути целыми строками: сервер переписывает их на имена с хешем содержимого.
+  var RANK_ART = {
+    wood: 'art/rank-wood.webp',
+    bronze: 'art/rank-bronze.webp',
+    silver: 'art/rank-silver.webp',
+    gold: 'art/rank-gold.webp',
+    platinum: 'art/rank-platinum.webp',
+    diamond: 'art/rank-diamond.webp',
+    mithril: 'art/rank-mithril.webp',
+    legend: 'art/rank-legend.webp',
+  };
+  var FRAME_ART = {
+    wood: 'art/frame-wood.webp',
+    bronze: 'art/frame-bronze.webp',
+    silver: 'art/frame-silver.webp',
+    gold: 'art/frame-gold.webp',
+    platinum: 'art/frame-platinum.webp',
+    diamond: 'art/frame-diamond.webp',
+    mithril: 'art/frame-mithril.webp',
+    legend: 'art/frame-legend.webp',
+  };
+  var SEAL_ART = {
+    sbp_payment: 'art/seal-sbp_payment.webp',
+    years_of_service: 'art/seal-years_of_service.webp',
+    raid_leader: 'art/seal-raid_leader.webp',
+    raid_regular: 'art/seal-raid_regular.webp',
+    chat_voice: 'art/seal-chat_voice.webp',
+    ks_hunter: 'art/seal-ks_hunter.webp',
+    collector: 'art/seal-collector.webp',
+    veteran: 'art/seal-veteran.webp',
+  };
+  var ITEM_ART = {
+    common: 'art/item-scroll-common.webp',
+    rare: 'art/item-scroll-rare.webp',
+  };
+
+  function art(src, className) {
+    return src ? el('img', { class: className, src: src, alt: '', draggable: 'false' }) : null;
+  }
+  var rankSlot = document.getElementById('rank');
+
+  // ---------- мелкие помощники -----------------------------------------
+
+  function el(tag, attrs, children) {
+    var node = document.createElement(tag);
+    if (attrs) {
+      Object.keys(attrs).forEach(function (key) {
+        if (key === 'class') node.className = attrs[key];
+        else if (key === 'text') node.textContent = attrs[key];
+        else if (key.slice(0, 2) === 'on') node.addEventListener(key.slice(2), attrs[key]);
+        // false и пустые значения пропускаем: setAttribute('disabled', false) кнопку выключил бы.
+        else if (attrs[key] !== false && attrs[key] != null) node.setAttribute(key, attrs[key]);
+      });
+    }
+    (children || []).forEach(function (child) {
+      if (child) node.appendChild(child);
+    });
+    return node;
+  }
+
+  function stars(value) {
+    return String(value).replace(/\B(?=(\d{3})+(?!\d))/g, ' ') + ' ★';
+  }
+
+  function api(path, options) {
+    var init = options || {};
+    var headers = { 'content-type': 'application/json' };
+    if (state.token) headers.authorization = 'Bearer ' + state.token;
+    return fetch(path, {
+      method: init.method || 'GET',
+      headers: headers,
+      body: init.body ? JSON.stringify(init.body) : undefined,
+    }).then(function (response) {
+      return response.json().then(function (data) {
+        if (!response.ok) throw new Error((data && data.error) || 'ошибка запроса');
+        return data;
+      });
+    });
+  }
+
+  function show(node) {
+    screen.innerHTML = '';
+    screen.appendChild(node);
+    // Перезапуск появления: класс снимается, браузер пересчитывает раскладку, класс возвращается.
+    screen.classList.remove('screen--enter');
+    void screen.offsetWidth;
+    screen.classList.add('screen--enter');
+  }
+
+  function message(title, text, action) {
+    return el('div', { class: 'center' }, [
+      el('div', {}, [
+        el('div', { class: 'month__name', text: title }),
+        el('p', { text: text }),
+        action || null,
+      ]),
+    ]);
+  }
+
+  // ---------- экраны -----------------------------------------------------
+
+  function monthCard(month) {
+    var tiers = month.tiers || [];
+    var best = tiers[0] || {};
+    var priceNode = null;
+
+    if (month.locked) {
+      priceNode = el('span', { class: 'stencil stencil--lock', text: 'заперто' });
+    } else if (tiers.some(function (t) { return t.owned; })) {
+      priceNode = el('span', { class: 'stencil stencil--own', text: 'твой' });
+    } else if (best.price != null) {
+      priceNode = el('div', { class: 'price' }, [
+        best.wasPrice ? el('s', { text: stars(best.wasPrice).replace(' ★', '') }) : null,
+        document.createTextNode(stars(best.price)),
+      ]);
+    }
+
+    var cover = el('div', { class: 'month__cover' }, coverArt(month.covers).concat([
+      el('div', { class: 'month__plate' }, [
+        el('div', { class: 'month__name', text: month.title }),
+        el('div', {
+          class: 'month__meta',
+          text: month.isCurrent ? 'текущий месяц · доступ навсегда' : 'прошлый месяц',
+        }),
+      ]),
+    ]));
+
+    return el('div', { class: 'month cut', onclick: function () { openMonth(month); } }, [
+      el('div', { class: 'month__in' }, [
+        cover,
+        el('div', { class: 'month__foot' }, [
+          month.locked
+            ? el('span', { class: 'row__sub', text: 'откроется после оплаты текущего' })
+            : el('span', { class: 'row__sub', text: tiers.map(tierLabel).join(' · ') }),
+          el('div', { style: 'margin-left:auto' }, [priceNode]),
+        ]),
+      ]),
+    ]);
+  }
+
+  // Коллаж из обложек студий месяца; пока релизов нет — прежние силуэты.
+  function coverArt(covers) {
+    var list = (covers || []).slice(0, 4);
+    if (list.length === 0) return [el('i'), el('i'), el('i'), el('i'), el('i'), el('i')];
+    return [el('div', { class: 'collage collage--' + list.length }, list.map(function (src) {
+      return el('img', { src: src, alt: '', loading: 'lazy', draggable: 'false' });
+    }))];
+  }
+
+  function tierLabel(tier) {
+    return tier.tier === 'plus' ? 'расширенный' : 'обычный';
+  }
+
+  function monthRow(month) {
+    var owned = (month.tiers || []).some(function (t) { return t.owned; });
+    var right = month.locked
+      ? el('span', { class: 'stencil stencil--lock', text: 'заперто' })
+      : owned
+        ? el('span', { class: 'stencil stencil--own', text: 'твой' })
+        : el('div', { class: 'price price--sm', text: stars(firstPrice(month)) });
+
+    return el('div', {
+      class: 'row cut-s' + (month.locked ? ' row--locked' : ''),
+      onclick: function () { if (!month.locked) openMonth(month); },
+    }, [
+      el('div', { class: 'row__thumb' }, [
+        month.covers && month.covers[0] && !month.locked
+          ? el('img', { src: month.covers[0], alt: '', loading: 'lazy', draggable: 'false' })
+          : el('u'),
+      ]),
+      el('div', {}, [
+        el('div', { class: 'row__name', text: month.title }),
+        el('div', {
+          class: 'row__sub',
+          text: month.locked ? 'после оплаты текущего' : (month.tiers || []).map(tierLabel).join(' · '),
+        }),
+      ]),
+      el('div', { class: 'row__right' }, [right]),
+    ]);
+  }
+
+  function firstPrice(month) {
+    var withPrice = (month.tiers || []).filter(function (t) { return t.price != null; });
+    return withPrice.length ? withPrice[0].price : 0;
+  }
+
+
+  function openMonth(month) {
+    if (month.locked) return;
+    state.tab = 'month';
+    window.scrollTo(0, 0);
+    show(el('div', { class: 'center' }, [el('div', {}, [el('div', { class: 'spinner' })])]));
+    api('/api/month?period=' + encodeURIComponent(month.period))
+      .then(renderMonth)
+      .catch(function (err) {
+        show(message('Не открылось', (err && err.message) || 'месяц не отдался'));
+      });
+  }
+
+  function renderMonth(month) {
+    var chosen = month.tiers.filter(function (t) { return !t.owned; })[0] || month.tiers[0];
+
+    function tierCard(tier) {
+      var on = tier.tier === chosen.tier;
+      return el('div', { class: 'pick cut-s' + (on ? ' pick--on' : ''), onclick: function () {
+        chosen = tier;
+        renderMonth(month);
+      } }, [
+        el('div', { class: 'pick__in' }, [
+          el('div', { class: 'pick__top' }, [
+            el('div', { class: 'pick__name', text: tier.tier === 'plus' ? 'Расширенный' : 'Обычный' }),
+            tier.owned
+              ? el('span', { class: 'stencil stencil--own', text: 'твой' })
+              : el('div', { class: 'price price--sm' }, [
+                  tier.wasPrice ? el('s', { text: String(tier.wasPrice) }) : null,
+                  document.createTextNode(stars(tier.price)),
+                ]),
+            el('div', { class: 'pick__dot' }),
+          ]),
+        ].concat(tier.gives.map(function (line) {
+          return el('div', { class: 'pick__prop' }, [el('u', { text: '+' }), el('span', { text: line })]);
+        })).concat([
+          el('div', { class: 'pick__prop' }, [el('u', { text: '+' }), el('span', { text: tier.xp + ' опыта' })]),
+        ])),
+      ]);
+    }
+
+    var nodes = [
+      el('div', { class: 'month cut' }, [
+        el('div', { class: 'month__in' }, [
+          el('div', { class: 'month__cover', style: 'height:132px' }, coverArt(releaseCovers(month)).concat([
+            el('div', { class: 'month__plate' }, [
+              el('div', { class: 'month__name', text: month.title }),
+              el('div', { class: 'month__meta', text: month.isCurrent ? 'текущий месяц' : 'прошлый месяц' }),
+            ]),
+          ])),
+        ]),
+      ]),
+    ];
+
+    month.tiers.forEach(function (tier) { nodes.push(tierCard(tier)); });
+
+    if (!chosen.owned) {
+      nodes.push(el('div', { class: 'total cut-s' }, [
+        el('span', { text: 'к оплате · ' + (chosen.tier === 'plus' ? 'расширенный' : 'обычный') }),
+        el('div', { class: 'price', text: stars(chosen.price) }),
+      ]));
+      nodes.push(el('button', {
+        class: 'btn cut-s',
+        text: 'Взять за звёзды',
+        onclick: function (event) {
+          buyWithStars(event.currentTarget, '/api/buy/month', { period: month.period, tier: chosen.tier });
+        },
+      }));
+      if (month.sbpAvailable) {
+        nodes.push(el('button', {
+          class: 'btn btn--ghost btn--sm cut-s',
+          text: 'Перевод по СБП',
+          onclick: function () {
+            if (tg) tg.showAlert('Перевод по СБП появится в следующей версии.');
+          },
+        }));
+      } else {
+        nodes.push(el('div', { class: 'hint', text: 'Перевод по СБП открывает трофей «Знаток людских банков».' }));
+      }
+    }
+
+    var inside = releasesPanel(month.releases || []);
+    if (inside) nodes.push(inside);
+
+    nodes.push(el('button', {
+      class: 'btn btn--ghost btn--sm cut-s',
+      text: '« Назад в архивы',
+      onclick: function () { state.tab = 'shelf'; window.scrollTo(0, 0); draw(); },
+    }));
+
+    show(el('div', { class: 'stack' }, nodes));
+    var nav = document.querySelector('.navbar');
+    if (nav) nav.remove();
+  }
+
+  // 1 студия, 2 студии, 5 студий.
+  function count(n, forms) {
+    var mod10 = n % 10, mod100 = n % 100;
+    var form = mod10 === 1 && mod100 !== 11 ? forms[0]
+      : mod10 >= 2 && mod10 <= 4 && (mod100 < 12 || mod100 > 14) ? forms[1] : forms[2];
+    return grouped(n) + ' ' + form;
+  }
+  var STUDIOS = ['студия', 'студии', 'студий'];
+  var MODELS = ['модель', 'модели', 'моделей'];
+
+  // Студии без посчитанных моделей (у Loot в сборке один архив) счёт не портят.
+  function tally(studios, models) {
+    return count(studios, STUDIOS) + (models > 0 ? ' · ' + count(models, MODELS) : '');
+  }
+
+  function releaseCovers(month) {
+    return (month.releases || []).map(function (release) { return release.cover; }).filter(Boolean);
+  }
+
+  var PREVIEWS_SHOWN = 8;
+
+  // Что лежит в месяце: студия, её обложка и превью моделей. Видно и до покупки —
+  // это и есть витрина, ради которой месяц берут.
+  function releasesPanel(releases) {
+    if (releases.length === 0) return null;
+    var models = releases.reduce(function (sum, release) { return sum + release.models; }, 0);
+    return el('div', { class: 'stack' }, [
+      el('div', { class: 'tape' }),
+      el('div', { class: 'panel__head', style: 'padding:0 2px' }, [
+        el('b', { text: 'Что внутри' }),
+        el('span', { text: tally(releases.length, models) }),
+      ]),
+    ].concat(releases.map(function (release) {
+      var extra = release.previews.length - PREVIEWS_SHOWN;
+      return el('div', { class: 'panel cut' }, [
+        el('div', { class: 'panel__in' }, [
+          el('div', { class: 'release__head' }, [
+            release.cover ? el('img', { class: 'release__cover', src: release.cover, alt: '', loading: 'lazy' }) : null,
+            el('div', { class: 'release__title' }, [
+              el('div', { class: 'row__name', text: release.studio }),
+              el('div', { class: 'row__sub', text: [release.pack, release.models > 0 ? count(release.models, MODELS) : null].filter(Boolean).join(' · ') }),
+            ]),
+            release.url
+              ? el('button', { class: 'btn btn--ghost btn--sm release__open', text: 'В канале', onclick: function () { if (tg) tg.openTelegramLink(release.url); else window.open(release.url, '_blank'); } })
+              : null,
+          ]),
+          release.previews.length
+            ? el('div', { class: 'previews' }, release.previews.slice(0, PREVIEWS_SHOWN).map(function (preview, index) {
+                var tile = el('div', { class: 'preview', title: preview.name }, [
+                  el('img', { src: preview.image, alt: preview.name, loading: 'lazy', draggable: 'false' }),
+                ]);
+                if (index === PREVIEWS_SHOWN - 1 && extra > 0) tile.appendChild(el('span', { class: 'preview__more', text: '+' + extra }));
+                return tile;
+              }))
+            : null,
+        ]),
+      ]);
+    })));
+  }
+
+  // Покупка: сервер отдаёт ссылку-инвойс, телеграм открывает окно оплаты.
+  // Доступ выдаёт бот по successful_payment — поэтому после «paid» перечитываем
+  // своё состояние, а не верим клиенту.
+  function buyWithStars(button, path, payload) {
+    if (!tg || !tg.openInvoice) {
+      if (tg) tg.showAlert('Оплата звёздами доступна только из телеграма.');
+      return;
+    }
+    var label = button.textContent;
+    button.textContent = 'Открываю оплату…';
+    button.disabled = true;
+    api(path, { method: 'POST', body: payload })
+      .then(function (reply) {
+        tg.openInvoice(reply.url, function (status) {
+          button.textContent = label;
+          button.disabled = false;
+          if (status === 'paid') {
+            reload('Оплата прошла. Открываю логово заново…');
+          } else if (status === 'failed') {
+            tg.showAlert('Оплата не прошла. Попробуй ещё раз.');
+          }
+        });
+      })
+      .catch(function (err) {
+        button.textContent = label;
+        button.disabled = false;
+        tg.showAlert('Не получилось: ' + ((err && err.message) || 'ошибка'));
+      });
+  }
+
+  // Доступ мог открыться (первая оплата открывает всё логово) — перезагружаем
+  // всё состояние разом, чтобы навбар и доступные экраны пришли верные.
+  function reload(note) {
+    show(el('div', { class: 'center' }, [el('div', {}, [el('div', { class: 'spinner' }), el('p', { text: note || 'Обновляю…' })])]));
+    Promise.all([api('/api/me'), api('/api/shelf')])
+      .then(function (results) {
+        state.me = results[0];
+        state.shelf = results[1];
+        state.tab = 'shelf';
+        drawRank();
+        draw();
+      })
+      .catch(function () { boot(); });
+  }
+
+  function freshReleasesPanel(fresh, month) {
+    if (!fresh || !fresh.studios || fresh.studios.length === 0) return null;
+    var names = fresh.studios.slice(0, 3).join(', ') + (fresh.studios.length > 3 ? ' и ещё ' + (fresh.studios.length - 3) : '');
+    return el('div', { class: 'panel cut', onclick: month ? function () { openMonth(month); } : undefined }, [
+      el('div', { class: 'panel__in' }, [
+        el('div', { class: 'panel__head' }, [
+          el('b', { text: 'Новое за неделю' }),
+          el('span', { text: '+' + tally(fresh.studios.length, fresh.models) }),
+        ]),
+        fresh.covers.length
+          ? el('div', { class: 'fresh__covers' }, fresh.covers.map(function (src) { return el('img', { src: src, alt: '', loading: 'lazy' }); }))
+          : null,
+        el('div', { class: 'row__sub', style: 'margin-top:8px', text: names }),
+      ]),
+    ]);
+  }
+
+  function drawRank() {
+    rankSlot.textContent = state.me.approved ? (state.me.rank.title + ' · ' + state.me.rank.level) : 'чужак';
+  }
+
+  function renderShelf() {
+    var shelf = state.shelf;
+    var months = shelf.months || [];
+    if (months.length === 0) {
+      return show(message('Пусто', 'В архивах пока ни одного месяца. Старейшина ещё не завёл коробки.'));
+    }
+
+    var current = months.filter(function (m) { return m.isCurrent; });
+    var past = months.filter(function (m) { return !m.isCurrent; });
+
+    var nodes = [];
+    current.forEach(function (month) { nodes.push(monthCard(month)); });
+    // Место под рейд держим сразу, чтобы список месяцев не прыгал, когда он подгрузится.
+    var raidSlot = el('div', {});
+    var freshPanel = freshReleasesPanel(shelf.fresh, current[0]);
+    if (freshPanel) nodes.push(freshPanel);
+    if (shelf.unlocked) nodes.push(raidSlot);
+    if (past.length) {
+      nodes.push(el('div', { class: 'tape' }));
+      nodes.push(el('div', { class: 'stack' }, past.map(monthRow)));
+    }
+    if (!shelf.unlocked) {
+      nodes.push(el('div', {
+        class: 'hint',
+        text: 'Прошлые месяцы, кикстартеры и рейды откроются после оплаты текущего месяца.',
+      }));
+    }
+    show(el('div', { class: 'stack' }, nodes));
+
+    if (shelf.unlocked) {
+      api('/api/raids').then(function (data) {
+        state.raids = data.raids || [];
+        var panel = raidsPanel(state.raids);
+        if (panel && raidSlot.isConnected) raidSlot.replaceWith(panel);
+        else raidSlot.remove();
+      }).catch(function () { raidSlot.remove(); });
+    }
+  }
+
+  function renderSheet() {
+    // Лестница нужна и верхней полосе (длина уровня зависит от ступени), поэтому сперва она.
+    if (!state.ranks) {
+      busy('Листаю летопись…');
+      loadRanks().then(function () { if (state.tab === 'sheet') renderSheet(); })
+        .catch(function () { state.ranks = { tiers: [], sources: [] }; renderSheet(); });
+      return;
+    }
+    var me = state.me;
+    var rank = me.rank || {};
+    var ranks = state.ranks;
+    var tier = ranks.tiers.filter(function (t) { return t.name === rank.tier; })[0];
+    var levelSpan = tier ? (tier.xpMax == null ? tier.levelStep : (tier.xpMax + 1 - tier.xpMin) / tier.levels) : 0;
+    var intoLevel = Math.max(0, levelSpan - (rank.xpToNext || 0));
+    var filled = levelSpan > 0 ? Math.round((intoLevel / levelSpan) * 100) : 0;
+
+    var bar = el('div', { class: 'xp xp--level' }, [
+      el('i', { style: 'width:' + Math.max(2, Math.min(100, filled)) + '%' }),
+      el('b', { text: grouped(Math.round(intoLevel)) + ' / ' + grouped(Math.round(levelSpan)) }),
+    ]);
+
+    var look = me.look || { frame: rank.tier, badges: [], frames: [rank.tier], earned: [], badgeTitles: {}, slots: 3 };
+    var trophyList = me.trophies || [];
+    var trophies = trophyList.filter(function (t) { return t.earned; }).length;
+    var ladder = ranks.tiers.length ? [ladderPanel(ranks, rank), sourcesPanel(ranks)] : [];
+
+    show(el('div', { class: 'stack' }, [
+      el('div', { class: 'panel cut' }, [
+        el('div', { class: 'panel__in hero' }, [
+          framedAvatar({ avatar: look.avatar, name: me.name, frame: look.frame, size: 'l' }),
+          el('div', { class: 'hero__body' }, [
+            el('div', { class: 'hero__name' }, [seals(look.badges), el('b', { text: me.name })]),
+            el('div', { class: 'panel__head' }, [
+              el('span', { class: 'hero__rank', text: rank.title || 'Без ранга' }),
+              el('span', { text: 'уровень ' + (rank.level || 1) }),
+            ]),
+            bar,
+            el('div', {
+              class: 'row__sub',
+              style: 'margin-top:8px',
+              text: 'всего ' + grouped(rank.xp || 0) + ' · ' + nextStepWords(rank, tier, ranks) + ' ещё ' + grouped(rank.xpToNext || 0),
+            }),
+          ]),
+        ]),
+      ]),
+    ].concat([boardSlot()]).concat(ladder).concat([
+      el('div', { class: 'panel cut' }, [
+        el('div', { class: 'panel__in' }, [
+          el('div', { class: 'panel__head' }, [
+            el('b', { text: 'Трофеи' }),
+            el('span', { text: 'получено ' + trophies + ' из ' + trophyList.length }),
+          ]),
+          // Полученные сверху: своё ищут первым, к чему тянуться — ниже.
+          el('div', { class: 'trophies' }, trophyList.filter(function (t) { return t.earned; })
+            .concat(trophyList.filter(function (t) { return !t.earned; })).map(trophyRow)),
+          el('div', { class: 'hint', style: 'margin-top:10px', text: 'Печать полученного трофея можно вынести к имени — в «Облике» ниже.' }),
+        ]),
+      ]),
+    ]).concat([lookPanel(me), digestToggle(me), iconCredit()])));
+  }
+
+  // Отписка от сводки — одним касанием, без переписки с ботом (P74).
+  function digestToggle(me) {
+    var on = !me.prefs || me.prefs.weeklyDigest !== false;
+    var toggle = el('button', {
+      class: 'switch', role: 'switch', 'aria-checked': on ? 'true' : 'false',
+      onclick: function () {
+        var next = toggle.getAttribute('aria-checked') !== 'true';
+        toggle.setAttribute('aria-checked', next ? 'true' : 'false');
+        toggle.disabled = true;
+        api('/api/prefs', { method: 'POST', body: { weeklyDigest: next } })
+          .then(function (reply) { me.prefs = { weeklyDigest: reply.weeklyDigest }; })
+          .catch(function () {
+            toggle.setAttribute('aria-checked', next ? 'false' : 'true');
+            if (tg) tg.showAlert('Не сохранилось, попробуй ещё раз.');
+          })
+          .then(function () { toggle.disabled = false; });
+      },
+    }, [el('i')]);
+    return el('div', { class: 'panel cut' }, [
+      el('div', { class: 'panel__in setting' }, [
+        el('div', {}, [
+          el('div', { class: 'row__name', text: 'Недельная сводка в личку' }),
+          el('div', { class: 'row__sub', text: 'что приехало в логово за неделю' }),
+        ]),
+        toggle,
+      ]),
+    ]);
+  }
+
+  // CC BY требует указать авторов набора там, где его видно, — внизу профиля.
+  function iconCredit() {
+    return el('div', { class: 'hint', style: 'text-align:center', text: 'Иконки: game-icons.net — Delapouite, Lorc, Skoll · CC BY 3.0' });
+  }
+
+  // Последний уровень ступени ведёт не в «уровень 11», а на следующую ступень.
+  function nextStepWords(rank, tier, ranks) {
+    if (tier && tier.levels && rank.level >= tier.levels) {
+      var index = ranks.tiers.indexOf(tier);
+      var next = ranks.tiers[index + 1];
+      if (next) return 'до ступени «' + next.title + '»';
+    }
+    return 'до уровня ' + ((rank.level || 1) + 1);
+  }
+
+  // Доска почёта грузится отдельно: профиль не ждёт её, место под неё держим сразу.
+  function boardSlot() {
+    var slot = el('div', {});
+    var load = state.board ? Promise.resolve(state.board) : api('/api/board');
+    load.then(function (board) {
+      state.board = board;
+      drawBoard(slot);
+    }).catch(function () { slot.remove(); });
+    return slot;
+  }
+
+  var BOARD_PERIODS = [
+    { id: 'week', label: 'Неделя', empty: 'За неделю дел ещё не было. Напиши в группе или сходи в рейд — и ты первый.' },
+    { id: 'allTime', label: 'Всё время', empty: 'Дел пока не было ни у кого.' },
+  ];
+
+  function drawBoard(slot) {
+    var period = BOARD_PERIODS.filter(function (p) { return p.id === (state.boardPeriod || 'week'); })[0];
+    var board = state.board[period.id];
+    var rows = board.top.map(boardRow);
+    if (board.me) rows.push(el('div', { class: 'board__gap', text: '…' }), boardRow(board.me));
+
+    var toggle = el('div', { class: 'segmented', role: 'tablist' }, BOARD_PERIODS.map(function (p) {
+      return el('button', {
+        role: 'tab',
+        'aria-selected': p.id === period.id ? 'true' : 'false',
+        text: p.label,
+        onclick: function () { state.boardPeriod = p.id; drawBoard(slot); },
+      });
+    }));
+
+    slot.replaceChildren(el('div', { class: 'panel cut' }, [
+      el('div', { class: 'panel__in' }, [
+        el('div', { class: 'panel__head' }, [el('b', { text: 'Доска почёта' }), toggle]),
+        rows.length ? el('div', { class: 'board' }, rows) : el('div', { class: 'hint', text: period.empty }),
+        el('div', { class: 'row__sub', style: 'margin-top:10px', text: 'считается опыт за сообщения в группе и рейды' }),
+      ]),
+    ]));
+  }
+
+  function boardRow(row) {
+    return el('div', { class: 'board__row' + (row.isMe ? ' board__row--me' : '') }, [
+      el('span', { class: 'board__place', 'data-place': String(row.place), text: String(row.place) }),
+      framedAvatar({ avatar: row.avatar, name: row.name, frame: row.frame, size: 's' }),
+      el('div', { class: 'board__who' }, [
+        el('div', { class: 'board__name' }, [seals(row.badges), el('span', { text: row.isMe ? row.name + ' (ты)' : row.name })]),
+        el('div', { class: 'row__sub', text: tierTitle(row.tier) + ' · ' + row.level }),
+      ]),
+      el('b', { class: 'board__xp', text: '+' + grouped(row.xp) }),
+    ]);
+  }
+
+  // Трофей: печать, что даёт, и либо дата получения, либо как получить.
+  function trophyRow(trophy) {
+    return el('div', { class: 'trophy' + (trophy.earned ? '' : ' trophy--locked') }, [
+      art(SEAL_ART[trophy.key], 'trophy__seal'),
+      el('div', { class: 'trophy__body' }, [
+        el('div', { class: 'trophy__title', text: trophy.title }),
+        el('div', { class: 'trophy__line', text: 'Даёт: ' + trophy.perk }),
+        el('div', {
+          class: 'trophy__line trophy__status',
+          text: trophy.earned
+            ? (trophy.earnedAt ? 'Получен ' + longDate(trophy.earnedAt) : 'Получен')
+            : 'Как получить: ' + trophy.howTo,
+        }),
+      ]),
+    ]);
+  }
+
+  var MONTHS_OF = ['января', 'февраля', 'марта', 'апреля', 'мая', 'июня', 'июля', 'августа', 'сентября', 'октября', 'ноября', 'декабря'];
+
+  function longDate(iso) {
+    var date = new Date(iso);
+    return date.getDate() + '\u00a0' + MONTHS_OF[date.getMonth()] + ' ' + date.getFullYear();
+  }
+
+  function tierTitle(name) {
+    var tier = ((state.ranks && state.ranks.tiers) || []).filter(function (t) { return t.name === name; })[0];
+    return tier ? tier.title : name;
+  }
+
+  // Аватар — фото из телеграма; нет фото или оно скрыто — инициалы. Рамка поверх.
+  function framedAvatar(opts) {
+    var face = opts.avatar
+      ? el('img', { class: 'avatar__face', src: opts.avatar, alt: '', loading: 'lazy', draggable: 'false' })
+      : el('span', { class: 'avatar__face avatar__face--initials', text: initialsOf(opts.name) });
+    return el('div', { class: 'avatar avatar--' + opts.size }, [
+      face,
+      art(FRAME_ART[opts.frame] || FRAME_ART.wood, 'avatar__frame'),
+    ]);
+  }
+
+  function initialsOf(name) {
+    var clean = String(name || '?').replace(/^@/, '').trim();
+    return clean.slice(0, 1).toUpperCase() || '?';
+  }
+
+  function seals(badges) {
+    if (!badges || badges.length === 0) return null;
+    return el('span', { class: 'seals' }, badges.map(function (badge) {
+      return art(SEAL_ART[badge], 'seal');
+    }));
+  }
+
+  // Облик: рамка из пройденных ступеней и печати на витрину. Сохраняется с каждым касанием.
+  function lookPanel(me) {
+    var look = me.look;
+    if (!look) return null;
+    var slot = el('div', {});
+    // Закрытая рамка, на которую нажали: строка под сеткой объясняет, как её получить.
+    var asked = null;
+
+    function frameHint(tiers) {
+      var xp = (me.rank && me.rank.xp) || 0;
+      var locked = tiers.filter(function (tier) { return look.frames.indexOf(tier.name) < 0; });
+      var target = locked.filter(function (tier) { return tier.name === asked; })[0] || null;
+      if (target) {
+        return 'Откроется на ступени «' + target.title + '» — ещё ' + grouped(target.xpMin - xp) + ' опыта.';
+      }
+      if (locked.length === 0) return 'Открыты все рамки — носи любую.';
+      return 'Новая рамка открывается с каждой ступенью ранга. Следующая — «' + locked[0].title +
+        '», ещё ' + grouped(locked[0].xpMin - xp) + ' опыта.';
+    }
+
+    function save(next) {
+      var before = { frame: look.frame, badges: look.badges };
+      look.frame = next.frame;
+      look.badges = next.badges;
+      draw();
+      api('/api/look', { method: 'POST', body: next })
+        .then(function (reply) { me.look = reply; look = reply; state.board = null; draw(); })
+        .catch(function () {
+          look.frame = before.frame;
+          look.badges = before.badges;
+          draw();
+          if (tg) tg.showAlert('Не сохранилось, попробуй ещё раз.');
+        });
+    }
+
+    function draw() {
+      var tiers = ((state.ranks && state.ranks.tiers) || []);
+      var frames = tiers.map(function (tier) {
+        var open = look.frames.indexOf(tier.name) >= 0;
+        var on = look.frame === tier.name;
+        return el('button', {
+          class: 'pickframe' + (on ? ' pickframe--on' : '') + (open ? '' : ' pickframe--locked'),
+          'aria-pressed': on ? 'true' : 'false',
+          'aria-label': tier.title + (open ? '' : ' — пока закрыта'),
+          onclick: function () {
+            if (!open) { asked = tier.name; draw(); return; }
+            asked = null;
+            if (!on) save({ frame: tier.name, badges: look.badges });
+          },
+        }, [
+          art(FRAME_ART[tier.name], 'pickframe__art'),
+          el('span', { class: 'pickframe__name', text: tier.title }),
+        ]);
+      });
+
+      var earned = look.earned || [];
+      var badgeNodes = earned.length
+        ? earned.map(function (badge) {
+            var on = look.badges.indexOf(badge) >= 0;
+            var full = !on && look.badges.length >= look.slots;
+            return el('button', {
+              class: 'pickseal' + (on ? ' pickseal--on' : ''),
+              'aria-pressed': on ? 'true' : 'false',
+              disabled: full,
+              onclick: function () {
+                var next = on
+                  ? look.badges.filter(function (b) { return b !== badge; })
+                  : look.badges.concat([badge]);
+                save({ frame: look.frame, badges: next });
+              },
+            }, [art(SEAL_ART[badge], 'seal'), el('span', { text: look.badgeTitles[badge] || badge })]);
+          })
+        : [el('div', { class: 'hint', text: 'Печатей пока нет — их дают трофеи.' })];
+
+      slot.replaceChildren(el('div', { class: 'panel cut' }, [
+        el('div', { class: 'panel__in' }, [
+          el('div', { class: 'panel__head' }, [el('b', { text: 'Облик' }), el('span', { text: 'видно на доске почёта' })]),
+          el('div', { class: 'row__sub', text: 'рамка — любая из пройденных ступеней' }),
+          el('div', { class: 'pickframes' }, frames),
+          el('div', { class: 'hint pickframes__hint' + (asked ? ' pickframes__hint--asked' : ''), text: frameHint(tiers) }),
+          el('div', { class: 'row__sub', style: 'margin-top:12px', text: 'печати перед именем — до ' + look.slots }),
+          el('div', { class: 'pickseals' }, badgeNodes),
+        ]),
+      ]));
+    }
+
+    draw();
+    return slot;
+  }
+
+  function loadRanks() {
+    if (state.ranks) return Promise.resolve(state.ranks);
+    return api('/api/ranks').then(function (ranks) { state.ranks = ranks; return ranks; });
+  }
+
+  function grouped(value) {
+    // Неразрывный пробел: число не должно переноситься посередине.
+    return String(value).replace(/\B(?=(\d{3})+(?!\d))/g, '\u00a0');
+  }
+
+  function stepTitle(tier, range) {
+    return el('div', { class: 'step__title' }, [
+      art(RANK_ART[tier.name], 'step__emblem'),
+      el('div', {}, [el('div', { class: 'step__name', text: tier.title }), el('div', { class: 'step__range', text: range })]),
+    ]);
+  }
+
+  function ladderPanel(ranks, rank) {
+    var xp = rank.xp || 0;
+    var nowIndex = 0;
+    ranks.tiers.forEach(function (tier, index) { if (tier.name === rank.tier) nowIndex = index; });
+
+    var steps = ranks.tiers.map(function (tier, index) {
+      var range = tier.xpMax == null
+        ? 'от ' + grouped(tier.xpMin) + ', уровень за ' + grouped(tier.levelStep)
+        : grouped(tier.xpMin) + ' – ' + grouped(tier.xpMax + 1);
+
+      if (index < nowIndex) {
+        return el('div', { class: 'step step--done' }, [
+          stepTitle(tier, range),
+          el('span', { class: 'stencil stencil--own', text: 'пройдена' }),
+        ]);
+      }
+      if (index === nowIndex) {
+        var span = tier.xpMax == null ? tier.levelStep : tier.xpMax + 1 - tier.xpMin;
+        var into = tier.xpMax == null ? (xp - tier.xpMin) % tier.levelStep : xp - tier.xpMin;
+        var filled = Math.max(2, Math.min(100, Math.round((into / span) * 100)));
+        return el('div', { class: 'step step--now' }, [
+          stepTitle(tier, range),
+          el('span', { class: 'stencil', text: 'ты здесь · ' + rank.level }),
+          el('div', { class: 'xp' }, [el('i', { style: 'width:' + filled + '%' }), el('u'), el('b', { text: grouped(xp) })]),
+        ]);
+      }
+      return el('div', { class: 'step step--future' }, [
+        stepTitle(tier, range),
+        el('span', { class: 'step__left', text: 'ещё ' + grouped(tier.xpMin - xp) }),
+      ]);
+    });
+
+    return el('div', { class: 'panel cut' }, [
+      el('div', { class: 'panel__in' }, [
+        el('div', { class: 'panel__head' }, [el('b', { text: 'Ступени' }), el('span', { text: (nowIndex + 1) + ' из ' + ranks.tiers.length + ' · по ' + ranks.tiers[0].levels + ' уровней' })]),
+      ].concat(steps)),
+    ]);
+  }
+
+  function sourcesPanel(ranks) {
+    return el('div', { class: 'panel cut' }, [
+      el('div', { class: 'panel__in' }, [
+        el('div', { class: 'panel__head' }, [el('b', { text: 'За что капает опыт' })]),
+      ].concat(ranks.sources.map(function (source) {
+        return el('div', { class: 'line' }, [
+          el('i', {}, [
+            document.createTextNode(source.label),
+            source.note ? el('span', { class: 'source__note', text: source.note }) : null,
+          ]),
+          el('b', { text: '+' + grouped(source.xp) }),
+        ]);
+      }))),
+    ]);
+  }
+
+  function renderOutsider() {
+    show(message(
+      'Чужак',
+      'Логово закрыто для своих. Витрину видно, брать нельзя — сперва обряд допуска.',
+      el('button', {
+        class: 'btn cut-s',
+        style: 'margin-top:18px',
+        onclick: function () {
+          if (tg) tg.openTelegramLink('https://t.me/GoblinHelperDev_Bot');
+        },
+        text: 'Пройти обряд допуска',
+      })
+    ));
+  }
+
+  // ---------- инвентарь --------------------------------------------------
+
+  function renderBag() {
+    show(el('div', { class: 'center' }, [el('div', {}, [el('div', { class: 'spinner' })])]));
+    api('/api/bag').then(function (bag) {
+      var cells = [];
+      var items = bag.items || [];
+      for (var slot = 0; slot < (bag.slots || 12); slot++) {
+        var item = items[slot];
+        if (item) {
+          cells.push(el('div', { class: 'slot', 'data-q': item.rarity }, [
+            art(ITEM_ART[item.rarity], 'slot__art') || el('div', { class: 'ico-scroll' }),
+            el('span', { class: 'slot__n', text: String(item.amount) }),
+          ]));
+        } else {
+          cells.push(el('div', { class: 'slot' }));
+        }
+      }
+
+      var nodes = [
+        el('div', { class: 'panel cut' }, [
+          el('div', { class: 'panel__in' }, [
+            el('div', { class: 'panel__head' }, [
+              el('b', { text: 'Инвентарь' }),
+              el('span', { text: items.length + ' из ' + (bag.slots || 12) }),
+            ]),
+            el('div', { class: 'grid4' }, cells),
+          ]),
+        ]),
+      ];
+
+      items.forEach(function (scroll) {
+        var rare = scroll.rarity === 'rare';
+        nodes.push(el('div', { class: 'panel cut' }, [
+          el('div', { class: 'panel__in' }, [
+            el('div', { class: 'panel__head' }, [
+              el('b', { text: scroll.title, style: 'color:var(--q-' + scroll.rarity + ')' }),
+              el('span', { text: 'в инвентаре · ' + scroll.amount }),
+            ]),
+            el('div', { class: 'line' }, [el('i', { text: 'Берёт' }), el('b', {
+              text: scroll.capStars ? 'кикстартер до ' + stars(scroll.capStars) : 'любой кикстартер',
+            })]),
+            el('div', { class: 'line' }, [el('i', { text: 'Откуда' }), el('b', {
+              text: rare ? 'новая ступень ранга' : 'каждый расширенный месяц',
+            })]),
+          ]),
+        ]));
+      });
+      nodes.push(el('div', { class: 'hint', text: 'Простой свиток даёт каждый расширенный месяц, редкий — новая ступень ранга.' }));
+      show(el('div', { class: 'stack' }, nodes));
+      renderNav();
+    }).catch(function (err) {
+      show(message('Сумка не открылась', (err && err.message) || 'ошибка'));
+      renderNav();
+    });
+  }
+
+  // ---------- кикстартеры ------------------------------------------------
+
+  function renderKickstarters() {
+    show(el('div', { class: 'center' }, [el('div', {}, [el('div', { class: 'spinner' })])]));
+    api('/api/kickstarters').then(function (data) {
+      var items = data.items || [];
+      if (items.length === 0) {
+        show(el('div', { class: 'stack' }, [message('Пусто', 'Открытых кикстартеров пока нет.')]));
+        return renderNav();
+      }
+      var rows = items.map(function (ks) {
+        var right = ks.owned
+          ? el('span', { class: 'stencil stencil--own', text: 'выкуплен' })
+          : el('div', { class: 'row__right' }, [
+              el('div', { class: 'price price--sm', text: stars(ks.cost) }),
+              ks.scroll
+                ? el('span', {
+                    class: 'stencil',
+                    style: 'border-color:var(--q-' + ks.scroll + ');color:var(--q-' + ks.scroll + ')',
+                    text: ks.scroll === 'rare' ? 'редкий свиток' : 'простой свиток',
+                  })
+                : null,
+            ]);
+        return el('div', {
+          class: 'ks cut-s',
+          onclick: function () {
+            if (ks.owned) resendFiles(ks);
+            else chooseKickstarterPayment(ks);
+          },
+        }, [
+          el('div', { class: 'ks__art' }, [el('u')]),
+          el('div', {}, [
+            el('div', { class: 'ks__name', text: ks.name }),
+            el('div', { class: 'ks__sub', text: ks.creator || 'студия' }),
+          ]),
+          right,
+        ]);
+      });
+
+      show(el('div', { class: 'stack' }, [
+        el('div', { class: 'panel cut' }, [
+          el('div', { class: 'panel__in' }, [
+            el('div', { class: 'panel__head' }, [
+              el('b', { text: 'Открыты к выкупу' }),
+              el('span', { text: count(data.scrolls.common + data.scrolls.rare, ['свиток', 'свитка', 'свитков']) }),
+            ]),
+            el('div', { class: 'stack' }, rows),
+          ]),
+        ]),
+        el('div', { class: 'hint', text: 'Файлы приходят в личку от бота. Нажми на выкупленный — пришлю ещё раз.' }),
+      ]));
+      renderNav();
+    }).catch(function (err) {
+      var text = err && err.message === 'locked'
+        ? 'Кикстартеры откроются после оплаты текущего месяца.'
+        : (err && err.message) || 'ошибка';
+      show(el('div', { class: 'stack' }, [message('Кикстартеры', text)]));
+      renderNav();
+    });
+  }
+
+  // Свиток есть — гоблин выбирает, чем платить. Нет — сразу звёзды.
+  function chooseKickstarterPayment(ks) {
+    if (!tg) return;
+    if (!ks.scroll) return buyKickstarterWithStars(ks);
+    tg.showPopup({
+      title: ks.name,
+      message: 'Уйдёт ' + (ks.scroll === 'rare' ? 'редкий' : 'простой') + ' свиток, назад он не вернётся. Или звёздами — ' + stars(ks.cost) + '.',
+      buttons: [
+        { id: 'scroll', type: 'default', text: 'Отдать свиток' },
+        { id: 'stars', type: 'default', text: 'Звёздами' },
+        { type: 'cancel' },
+      ],
+    }, function (choice) {
+      if (choice === 'scroll') buyKickstarterWithScroll(ks);
+      else if (choice === 'stars') buyKickstarterWithStars(ks);
+    });
+  }
+
+  function buyKickstarterWithScroll(ks) {
+    busy('Отдаю свиток…');
+    api('/api/kickstarter/scroll', { method: 'POST', body: { id: ks.id } })
+      .then(function (reply) {
+        tg.showAlert(deliveryText(reply, reply.status === 'already_owned'
+          ? 'Он уже твой, свиток цел.'
+          : 'Свиток ушёл, кикстартер твой.'));
+        renderKickstarters();
+      })
+      .catch(function (err) {
+        tg.showAlert(err && err.message === 'no_scrolls'
+          ? 'Свитков в инвентаре не осталось.'
+          : 'Не получилось: ' + ((err && err.message) || 'ошибка'));
+        renderKickstarters();
+      });
+  }
+
+  function buyKickstarterWithStars(ks) {
+    tg.showConfirm('Взять «' + ks.name + '» за ' + stars(ks.cost) + '?', function (ok) {
+      if (!ok) return;
+      busy('Открываю оплату…');
+      api('/api/buy/kickstarter', { method: 'POST', body: { id: ks.id } })
+        .then(function (reply) {
+          tg.openInvoice(reply.url, function (status) {
+            if (status === 'paid') tg.showAlert('Готово. Файлы придут в личку от бота.');
+            renderKickstarters();
+          });
+        })
+        .catch(function (err) {
+          tg.showAlert('Не получилось: ' + ((err && err.message) || 'ошибка'));
+          renderKickstarters();
+        });
+    });
+  }
+
+  function resendFiles(ks) {
+    if (!tg) return;
+    tg.showConfirm('Прислать файлы «' + ks.name + '» в личку ещё раз?', function (ok) {
+      if (!ok) return;
+      api('/api/kickstarter/files', { method: 'POST', body: { id: ks.id } })
+        .then(function (reply) { tg.showAlert(deliveryText(reply, '')); })
+        .catch(function (err) { tg.showAlert('Не получилось: ' + ((err && err.message) || 'ошибка')); });
+    });
+  }
+
+  // Покупка уже записана, даже если файлы не дошли, — говорим прямо, что делать.
+  function deliveryText(reply, lead) {
+    var prefix = lead ? lead + ' ' : '';
+    if (reply.total === 0) return prefix + 'Файлов старейшина ещё не приложил — пришлю, когда появятся.';
+    if (reply.sent === reply.total) return prefix + 'Файлы в личке от бота.';
+    if (reply.sent === 0) return prefix + 'Файлы не дошли: напиши боту /start и нажми на кикстартер ещё раз.';
+    return prefix + 'Дошло ' + reply.sent + ' из ' + reply.total + ' файлов — нажми на кикстартер ещё раз.';
+  }
+
+  function busy(note) {
+    show(el('div', { class: 'center' }, [el('div', {}, [el('div', { class: 'spinner' }), el('p', { text: note })])]));
+  }
+
+  // ---------- рейды ------------------------------------------------------
+
+  function raidPrice(raid) {
+    var symbol = { XTR: '★', RUB: '₽', USD: '$', EUR: '€' }[raid.currency] || raid.currency;
+    return String(raid.price).replace(/\B(?=(\d{3})+(?!\d))/g, ' ') + ' ' + symbol;
+  }
+
+  function raidDate(raid) {
+    if (!raid.endDate) return null;
+    var parts = raid.endDate.split('-');
+    return 'до ' + parts[2] + '.' + parts[1];
+  }
+
+  // Панель в архивах: открытые рейды, чтобы сбор было видно без отдельной вкладки.
+  function raidsPanel(raids) {
+    var open = raids.filter(function (raid) { return raid.status === 'open'; });
+    if (open.length === 0) return null;
+    var first = open[0];
+    var date = raidDate(first);
+    return el('div', { class: 'panel cut', onclick: function () { openRaids(first.id); } }, [
+      el('div', { class: 'panel__in' }, [
+        el('div', { class: 'panel__head' }, [
+          el('b', { text: open.length > 1 ? 'Собираются рейды' : 'Собирается рейд' }),
+          date ? el('span', { class: 'stencil stencil--alert', text: date }) : el('span', { text: 'идёт ' + first.crew.length }),
+        ]),
+        el('div', { class: 'raid__title', text: first.title }),
+        el('div', { class: 'raid__crew', text: crewLine(first) + (open.length > 1 ? ' · и ещё ' + (open.length - 1) : '') }),
+        el('button', { class: 'btn btn--ghost btn--sm cut-s', style: 'margin-top:11px', text: first.joined ? 'Ты в рейде — открыть' : 'Посмотреть рейд' }),
+      ]),
+    ]);
+  }
+
+  function crewLine(raid) {
+    var count = raid.crew.length;
+    if (count === 0) return 'пока никого';
+    return 'идёт ' + count + (raid.joined ? ', и ты' : '');
+  }
+
+  function openRaids(focusId) {
+    state.tab = 'raids';
+    window.scrollTo(0, 0);
+    state.raidId = focusId || null;
+    draw();
+  }
+
+  function renderRaids() {
+    busy('Смотрю, кто собирается…');
+    api('/api/raids').then(function (data) {
+      state.raids = data.raids || [];
+      var raid = state.raids.filter(function (r) { return r.id === state.raidId; })[0]
+        || state.raids.filter(function (r) { return r.status === 'open'; })[0];
+      if (!raid) {
+        show(el('div', { class: 'stack' }, [
+          message('Рейдов нет', 'Сейчас никто не собирает. Рейд заводят в боте: «Рейды» → «Собрать».'),
+          backButton(),
+        ]));
+        return renderNav();
+      }
+      renderRaid(raid);
+    }).catch(function (err) {
+      show(el('div', { class: 'stack' }, [message('Рейды', lockedText(err, 'Рейды откроются после оплаты текущего месяца.')), backButton()]));
+      renderNav();
+    });
+  }
+
+  function renderRaid(raid) {
+    // Другой рейд — с начала страницы; тот же после «иду / не иду» — без прыжка.
+    if (state.raidId !== raid.id) window.scrollTo(0, 0);
+    state.raidId = raid.id;
+    var date = raidDate(raid);
+    var open = raid.status === 'open';
+    var others = state.raids.filter(function (r) { return r.id !== raid.id && r.status === 'open'; });
+    var past = state.raids.filter(function (r) { return r.status !== 'open' && r.id !== raid.id; });
+
+    var nodes = [
+      el('div', { class: 'panel cut' }, [
+        el('div', { class: 'panel__in' }, [
+          el('div', { class: 'panel__head' }, [
+            el('b', { text: raid.title }),
+            open
+              ? (date ? el('span', { class: 'stencil stencil--alert', text: date }) : null)
+              : el('span', { class: 'stencil stencil--lock', text: raidStatusWord(raid.status) }),
+          ]),
+          raid.description ? el('div', { class: 'lead', text: raid.description }) : null,
+          el('div', { class: 'line', style: 'margin-top:6px' }, [el('i', { text: 'Взнос' }), el('div', { class: 'price price--sm', text: raidPrice(raid) })]),
+          el('div', { class: 'line' }, [el('i', { text: 'Собирает' }), el('b', { text: raid.isOrganizer ? 'ты' : raid.organizer })]),
+          el('div', { class: 'line' }, [el('i', { text: 'За участие' }), el('b', { text: '+25 опыта' })]),
+        ]),
+      ]),
+      el('div', { class: 'panel cut' }, [
+        el('div', { class: 'panel__in' }, [
+          el('div', { class: 'panel__head' }, [el('b', { text: 'Кто идёт' }), el('span', { text: String(raid.crew.length) })]),
+          raid.crew.length
+            ? el('div', { class: 'crew' }, raid.crew.map(function (name) { return el('i', { text: initials(name), title: name }); }))
+            : el('div', { class: 'hint', text: 'Пока никого. Первый задаёт тон.' }),
+        ]),
+      ]),
+    ];
+
+    if (open && !raid.joined) {
+      nodes.push(el('button', { class: 'btn cut-s', text: 'Войти в долю', onclick: function (event) { raidAction(event.currentTarget, 'join', raid); } }));
+    }
+    if (open && raid.joined) {
+      nodes.push(el('button', { class: 'btn btn--ghost btn--sm cut-s', text: 'Выйти из рейда', onclick: function (event) { raidAction(event.currentTarget, 'leave', raid); } }));
+    }
+    if (raid.link) {
+      nodes.push(el('button', { class: 'btn btn--ghost btn--sm cut-s', text: 'Что берём — страница набора', onclick: function () { if (tg) tg.openLink(raid.link); } }));
+    }
+    if (raid.chatUrl) {
+      nodes.push(el('button', { class: 'btn btn--ghost btn--sm cut-s', text: 'Карточка в группе', onclick: function () { if (tg) tg.openTelegramLink(raid.chatUrl); } }));
+    }
+    nodes.push(el('div', { class: 'hint', style: 'text-align:center', text: 'Договариваются в группе логова. Завершает и отменяет рейд организатор в боте.' }));
+
+    if (others.length) {
+      nodes.push(el('div', { class: 'panel cut' }, [
+        el('div', { class: 'panel__in' }, [
+          el('div', { class: 'panel__head' }, [el('b', { text: 'Ещё собираются' }), el('span', { text: String(others.length) })]),
+        ].concat(others.map(function (other) {
+          return el('div', { class: 'line', onclick: function () { renderRaid(other); } }, [el('i', { text: other.title }), el('b', { text: crewLine(other) })]);
+        }))),
+      ]));
+    }
+    if (past.length) {
+      nodes.push(el('div', { class: 'panel cut' }, [
+        el('div', { class: 'panel__in' }, [
+          el('div', { class: 'panel__head' }, [el('b', { text: 'Твои прошлые рейды' }), el('span', { text: String(past.length) })]),
+        ].concat(past.map(function (old) {
+          return el('div', { class: 'line', onclick: function () { renderRaid(old); } }, [el('i', { text: old.title }), el('b', { text: raidStatusWord(old.status) })]);
+        }))),
+      ]));
+    }
+    nodes.push(backButton());
+    show(el('div', { class: 'stack' }, nodes));
+    renderNav();
+  }
+
+  function raidStatusWord(status) {
+    return { completed: 'дошли', closed: 'сбор закрыт', cancelled: 'отменён', open: 'идёт сбор' }[status] || status;
+  }
+
+  function initials(name) {
+    var words = String(name).trim().split(/\s+/);
+    return ((words[0] || '?').charAt(0) + (words[1] ? words[1].charAt(0) : (words[0] || '').charAt(1))).toUpperCase();
+  }
+
+  function raidAction(button, kind, raid) {
+    var label = button.textContent;
+    button.disabled = true;
+    button.textContent = kind === 'join' ? 'Вписываю…' : 'Вычёркиваю…';
+    api('/api/raid/' + kind, { method: 'POST', body: { id: raid.id } })
+      .then(function (reply) {
+        state.raids = state.raids.map(function (r) { return r.id === reply.raid.id ? reply.raid : r; });
+        if (kind === 'join' && reply.result === 'joined') {
+          api('/api/me').then(function (me) { state.me = me; drawRank(); }).catch(function () {});
+        }
+        renderRaid(reply.raid);
+      })
+      .catch(function (err) {
+        button.disabled = false;
+        button.textContent = label;
+        if (tg) tg.showAlert(err && err.message === 'raid_closed' ? 'Сбор уже закрыт.' : 'Не получилось: ' + ((err && err.message) || 'ошибка'));
+      });
+  }
+
+  function backButton() {
+    return el('button', {
+      class: 'btn btn--ghost btn--sm cut-s',
+      text: '« Назад в архивы',
+      onclick: function () { state.tab = 'shelf'; window.scrollTo(0, 0); draw(); },
+    });
+  }
+
+  function lockedText(err, lockedMessage) {
+    return err && err.message === 'locked' ? lockedMessage : (err && err.message) || 'ошибка';
+  }
+
+  function renderNav() {
+    var old = document.querySelector('.navbar');
+    if (!state.me || !state.me.approved) {
+      if (old) old.remove();
+      document.body.classList.remove('has-nav');
+      return;
+    }
+
+    var ids = ['shelf', 'sheet'];
+    // Инвентарь и кикстартеры — часть логова, открываются после первой оплаты.
+    if (state.me.paidCurrent) ids.push('bag', 'kickstarters');
+    var key = ids.join(',');
+
+    if (old && old.getAttribute('data-tabs') === key) {
+      [].forEach.call(old.querySelectorAll('button'), function (button) {
+        button.setAttribute('aria-current', button.getAttribute('data-tab') === navSection() ? 'true' : 'false');
+      });
+      return;
+    }
+    if (old) old.remove();
+    var labels = { shelf: 'Архивы', sheet: 'Профиль', bag: 'Инвентарь', kickstarters: 'Кикстартеры' };
+    // Панель закреплена внизу экрана: на длинной странице до неё не надо долистывать.
+    document.body.classList.add('has-nav');
+    document.body.appendChild(el('nav', { class: 'navbar', 'data-tabs': key }, ids.map(function (id) {
+      return tabButton(id, labels[id]);
+    })));
+  }
+
+  // Месяц и рейды открываются из архивов — внутри них подсвечены «Архивы».
+  function navSection() {
+    return { month: 'shelf', raids: 'shelf', raid: 'shelf' }[state.tab] || state.tab;
+  }
+
+  function tabButton(id, label) {
+    return el('button', {
+      'data-tab': id,
+      'aria-current': navSection() === id ? 'true' : 'false',
+      onclick: function () {
+        // Повторное касание активной вкладки — наверх, как в любом приложении.
+        if (state.tab === id) return window.scrollTo({ top: 0, behavior: 'smooth' });
+        state.tab = id;
+        // Новая вкладка открывается сверху, а не с середины прошлой страницы.
+        window.scrollTo(0, 0);
+        draw();
+      },
+    }, [tabIcon(id), el('span', { class: 'navbar__label', text: label })]);
+  }
+
+  // Разметка иконок — статичные строки из icons.js, пользовательских данных в них нет.
+  function tabIcon(id) {
+    var set = window.LAIR_ICONS;
+    if (!set || !set.icons[id]) return null;
+    var holder = el('span', { class: 'navbar__icon navbar__icon--' + set.kind, 'aria-hidden': 'true' });
+    holder.innerHTML = '<svg viewBox="' + set.viewBox + '">' + set.icons[id] + '</svg>';
+    return holder;
+  }
+
+  function draw() {
+    if (!state.me) return;
+    if (!state.me.approved) return renderOutsider();
+    if (state.tab === 'sheet') renderSheet();
+    else if (state.tab === 'bag') renderBag();
+    else if (state.tab === 'kickstarters') renderKickstarters();
+    else if (state.tab === 'raids') renderRaids();
+    else renderShelf();
+    renderNav();
+  }
+
+  // ---------- вход -------------------------------------------------------
+
+  function boot() {
+    if (!tg || !tg.initData) {
+      return show(message(
+        'Только из телеграма',
+        'Эта страница живёт внутри телеграма: открой её кнопкой у бота.'
+      ));
+    }
+
+    tg.ready();
+    tg.expand();
+
+    api('/api/auth', { method: 'POST', body: { initData: tg.initData } })
+      .then(function (auth) {
+        state.token = auth.token;
+        return Promise.all([api('/api/me'), api('/api/shelf')]);
+      })
+      .then(function (results) {
+        state.me = results[0];
+        state.shelf = results[1];
+        drawRank();
+        draw();
+      })
+      .catch(function (err) {
+        show(message(
+          'Не пускает',
+          err && err.message === 'init_data_replayed'
+            ? 'Эта попытка входа уже использована. Закрой и открой логово заново.'
+            : 'Логово не открылось: ' + (err && err.message ? err.message : 'неизвестно') + '.'
+        ));
+      });
+  }
+
+  boot();
+})();
