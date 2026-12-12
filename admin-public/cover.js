@@ -24,3 +24,94 @@ export async function toJpeg(source) {
 }
 
 export const mediaSrc = (name) => `/api/release/media?name=${name}`;
+
+/** Больше кадров — клетки в посте канала уже не разглядеть. */
+export const COLLAGE_LIMIT = 12;
+const COLLAGE_GAP = 10;
+const COLLAGE_ASPECT = 1.4;
+const COLLAGE_CELL = 800;
+const CELL_RATIO_MIN = 0.4;
+const CELL_RATIO_MAX = 3;
+const CORNER_SHARE = 0.02;
+
+/**
+ * Раскладка под число кадров, та же, что у бота превью: пустая клетка стоит дороже
+ * вытянутой сетки, поэтому три кадра лягут полосой 3×1, а не 2×2 с дыркой.
+ */
+function collageGrid(count, targetAspect) {
+  let best = null;
+  for (let columns = 1; columns <= count; columns += 1) {
+    const rows = Math.ceil(count / columns);
+    const cost = columns * rows - count + Math.abs(Math.log(columns / rows / targetAspect));
+    if (!best || cost < best.cost) best = { columns, rows, cost };
+  }
+  return best;
+}
+
+/** Фон берём из угла первого кадра: рендеры бывают и на чёрном, и на белом. */
+function cornerColor(bitmap) {
+  const side = Math.max(4, Math.floor(Math.min(bitmap.width, bitmap.height) * CORNER_SHARE));
+  const canvas = document.createElement('canvas');
+  canvas.width = side;
+  canvas.height = side;
+  const context = canvas.getContext('2d');
+  context.drawImage(bitmap, 0, 0, side, side, 0, 0, side, side);
+  const pixels = context.getImageData(0, 0, side, side).data;
+  const sums = [0, 0, 0];
+  for (let offset = 0; offset < pixels.length; offset += 4) {
+    sums[0] += pixels[offset];
+    sums[1] += pixels[offset + 1];
+    sums[2] += pixels[offset + 2];
+  }
+  const [red, green, blue] = sums.map((sum) => Math.round(sum / (pixels.length / 4)));
+  return `rgb(${red}, ${green}, ${blue})`;
+}
+
+async function loadMedia(name) {
+  const response = await fetch(mediaSrc(name), { credentials: 'same-origin' });
+  if (!response.ok) throw new Error('media');
+  return response.blob();
+}
+
+/**
+ * Обложка из кадров релиза в порядке выбора: один кадр идёт как есть, несколько — коллажем.
+ * Ячейка повторяет пропорцию самих кадров (медиану): широкие промо в квадратной клетке
+ * оставили бы половину обложки пустой. Неполный ряд — по центру.
+ */
+export async function buildCover(names) {
+  const blobs = await Promise.all(names.map(loadMedia));
+  if (blobs.length === 1) return toJpeg(blobs[0]);
+  const bitmaps = await Promise.all(blobs.map((blob) => createImageBitmap(blob)));
+  const ratios = bitmaps.map((bitmap) => bitmap.width / bitmap.height).sort((left, right) => left - right);
+  const cellRatio = Math.min(CELL_RATIO_MAX, Math.max(CELL_RATIO_MIN, ratios[Math.floor(ratios.length / 2)]));
+  const { columns, rows } = collageGrid(bitmaps.length, COLLAGE_ASPECT / cellRatio);
+  // Не крупнее самих кадров и не шире предела поста: растягивать превью 480 до 800 незачем.
+  const longest = Math.max(...bitmaps.map((bitmap) => Math.max(bitmap.width, bitmap.height)));
+  const unit = Math.min(COLLAGE_CELL, longest);
+  const fullWidth = cellRatio >= 1 ? unit : unit * cellRatio;
+  const fullHeight = cellRatio >= 1 ? unit / cellRatio : unit;
+  const fit = Math.min(1, POST_MAX_SIDE / Math.max(columns * fullWidth, rows * fullHeight));
+  const cellWidth = Math.round(fullWidth * fit);
+  const cellHeight = Math.round(fullHeight * fit);
+  const canvas = document.createElement('canvas');
+  canvas.width = columns * cellWidth + (columns + 1) * COLLAGE_GAP;
+  canvas.height = rows * cellHeight + (rows + 1) * COLLAGE_GAP;
+  const context = canvas.getContext('2d');
+  context.fillStyle = cornerColor(bitmaps[0]);
+  context.fillRect(0, 0, canvas.width, canvas.height);
+  bitmaps.forEach((bitmap, index) => {
+    const row = Math.floor(index / columns);
+    const inRow = Math.min(columns, bitmaps.length - row * columns);
+    const rowWidth = inRow * cellWidth + (inRow - 1) * COLLAGE_GAP;
+    const scale = Math.min(cellWidth / bitmap.width, cellHeight / bitmap.height);
+    const width = bitmap.width * scale;
+    const height = bitmap.height * scale;
+    const left = (canvas.width - rowWidth) / 2 + (index % columns) * (cellWidth + COLLAGE_GAP);
+    const top = COLLAGE_GAP + row * (cellHeight + COLLAGE_GAP);
+    context.drawImage(bitmap, left + (cellWidth - width) / 2, top + (cellHeight - height) / 2, width, height);
+    bitmap.close();
+  });
+  return new Promise((resolve, reject) =>
+    canvas.toBlob((blob) => (blob ? resolve(blob) : reject(new Error('encode'))), 'image/jpeg', JPEG_QUALITY),
+  );
+}

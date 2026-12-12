@@ -12,6 +12,9 @@ import { db } from '../db/client';
  * превью целиком — пайплайн можно перезапускать без дублей. Обложку, которую
  * совет заменил из админки (`cover_manual`), повторная запись не трогает.
  *
+ * Кадры для выбора обложки (`frames`) заменяются, только если пришли: повторная
+ * запись из уже вычищенного стейджинга не должна стереть то, что лежит в базе.
+ *
  *   ... record-release.js --missing   релизы без ссылки на пост (JSON в stdout)
  *   ... record-release.js --link      [{ period, studio, chatId, messageId }] из stdin:
  *                                     проставить пост, больше ничего не трогая
@@ -31,6 +34,10 @@ export const ReleaseInput = z.object({
   previews: z
     .array(z.object({ name: z.string().min(1).max(255), image: z.string().regex(MEDIA_NAME) }))
     .max(60),
+  frames: z
+    .array(z.object({ image: z.string().regex(MEDIA_NAME) }))
+    .max(40)
+    .default([]),
 });
 
 export type ReleaseInputT = z.infer<typeof ReleaseInput>;
@@ -65,6 +72,16 @@ export async function recordRelease(input: ReleaseInputT): Promise<number> {
           release_id: releaseId,
           name: preview.name,
           image: preview.image,
+          ord: order,
+        })),
+      );
+    }
+    if (input.frames.length > 0) {
+      await trx('release_frames').where('release_id', releaseId).delete();
+      await trx('release_frames').insert(
+        input.frames.map((frame, order) => ({
+          release_id: releaseId,
+          image: frame.image,
           ord: order,
         })),
       );

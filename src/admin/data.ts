@@ -460,7 +460,9 @@ export interface ReleaseItem {
 }
 
 export interface ReleaseCard extends ReleaseItem {
-  previews: Array<{ id: number; name: string; image: string }>;
+  /** Кандидаты в обложку из пайплайна — тот же набор, что в чате превью. */
+  frames: Array<{ image: string }>;
+  previews: Array<{ name: string; image: string }>;
 }
 
 interface ReleaseDbRow {
@@ -499,14 +501,12 @@ export async function listReleases(): Promise<ReleaseItem[]> {
 export async function readRelease(id: number): Promise<ReleaseCard | null> {
   const row: ReleaseDbRow | undefined = await db('releases').where('id', id).first();
   if (!row) return null;
-  const previews: Array<{ id: number; name: string; image: string }> = await db('release_previews')
-    .where('release_id', id)
-    .orderBy('ord')
-    .select('id', 'name', 'image');
-  return {
-    ...releaseItem(row),
-    previews: previews.map((preview) => ({ ...preview, id: Number(preview.id) })),
-  };
+  const [frames, previews]: [Array<{ image: string }>, Array<{ name: string; image: string }>] =
+    await Promise.all([
+      db('release_frames').where('release_id', id).orderBy('ord').select('image'),
+      db('release_previews').where('release_id', id).orderBy('ord').select('name', 'image'),
+    ]);
+  return { ...releaseItem(row), frames, previews };
 }
 
 // --- сводка ---------------------------------------------------------------

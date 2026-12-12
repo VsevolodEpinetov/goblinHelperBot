@@ -1,7 +1,7 @@
 import { classes, confirmDialog, html, icon, patch, searchSelect, themeSwitch, whileBusy } from './ops.js';
 import { ApiError, get, post } from './api.js';
 import { GRANTABLE_ROLES, ROLE_LABELS, ROLE_RANK, TROPHY_TITLES, capital, grantChoices, params, periodLabel, rub, tierLabel } from './format.js';
-import { toJpeg } from './cover.js';
+import { COLLAGE_LIMIT, buildCover, toJpeg } from './cover.js';
 import {
   applicationDrawer,
   applicationsView,
@@ -57,7 +57,8 @@ const state = {
   login: null,
   loadedAt: null,
   grant: { period: null, tier: 'regular', scrollKind: 'common', scrollAmount: 1 },
-  // Выбранная, но ещё не применённая обложка: { releaseId, kind: 'file', blob, url } или { releaseId, kind: 'preview', previewId }.
+  // Выбранная, но ещё не применённая обложка: { releaseId, kind: 'file', blob, url } или
+  // { releaseId, kind: 'frames', names, blob, url } — blob и url появляются, когда картинка из выбранных кадров собрана.
   cover: null,
 };
 
@@ -480,8 +481,9 @@ async function runAction(button) {
       dropCover();
       return coverOutcome(result, { replaced: 'Обложка заменена в Логове и в посте канала', none: 'Обложка заменена в Логове. Поста в канале у релиза нет' });
     };
-    if (cover.kind === 'file') return mutate(button, `/api/release/cover?id=${cover.releaseId}`, cover.blob, done);
-    return mutate(button, '/api/release/cover/preview', { id: cover.releaseId, previewId: cover.previewId }, done);
+    if (!cover.blob) return;
+    const source = cover.kind === 'file' ? 'upload' : cover.names.length > 1 ? 'collage' : 'frame';
+    return mutate(button, `/api/release/cover?id=${cover.releaseId}&source=${source}`, cover.blob, done);
   }
   if (action === 'cover-post') {
     return mutate(button, '/api/release/cover/post', { id: Number(params().get('id')) }, (result) => coverOutcome(result, { replaced: 'Обложка в посте канала заменена' }));
@@ -521,6 +523,34 @@ async function runAction(button) {
 function coverOutcome(result, texts) {
   if (result.post === 'failed') return { text: `В Логове обложка новая, пост в канале остался прежним: ${result.reason}`, level: 'danger' };
   return texts[result.post];
+}
+
+/** Нажатие на кадр: добавить в выбор или убрать. Один кадр идёт обложкой как есть, из нескольких собирается коллаж. */
+async function toggleFrame(name) {
+  const releaseId = Number(params().get('id'));
+  const chosen = state.cover?.kind === 'frames' ? state.cover.names : [];
+  const names = chosen.includes(name) ? chosen.filter((entry) => entry !== name) : [...chosen, name];
+  dropCover();
+  if (names.length === 0 || names.length > COLLAGE_LIMIT) return render();
+  const cover = { releaseId, kind: 'frames', names };
+  state.cover = cover;
+  render();
+  let blob;
+  try {
+    blob = await buildCover(names);
+  } catch {
+    if (state.cover === cover) {
+      dropCover();
+      toast('Обложка не собралась — обнови страницу и попробуй ещё раз', 'danger');
+      render();
+    }
+    return;
+  }
+  // Пока картинка собиралась, выбор могли поменять: тогда этот результат уже не нужен.
+  if (state.cover !== cover) return;
+  cover.blob = blob;
+  cover.url = URL.createObjectURL(blob);
+  render();
 }
 
 async function pickCoverFile(input) {
@@ -579,12 +609,8 @@ document.addEventListener('click', async (event) => {
     state.grant.tier = tierButton.dataset.grantTier;
     return render();
   }
-  const previewButton = target.closest('[data-cover-preview]');
-  if (previewButton) {
-    dropCover();
-    state.cover = { releaseId: Number(params().get('id')), kind: 'preview', previewId: Number(previewButton.dataset.coverPreview) };
-    return render();
-  }
+  const frameButton = target.closest('[data-cover-frame]');
+  if (frameButton) return toggleFrame(frameButton.dataset.coverFrame);
   const kindButton = target.closest('[data-scroll-kind]');
   if (kindButton) {
     state.grant.scrollKind = kindButton.dataset.scrollKind;

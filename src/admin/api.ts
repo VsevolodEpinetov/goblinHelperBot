@@ -46,12 +46,7 @@ import {
   type JsonReply,
   type RequestContext,
 } from './http';
-import {
-  readReleaseMedia,
-  replaceCoverWithPreview,
-  replaceCoverWithUpload,
-  retryPostCover,
-} from './release-cover';
+import { readReleaseMedia, replaceCoverWithUpload, retryPostCover } from './release-cover';
 import { chatTitles } from './titles';
 
 interface Viewer {
@@ -352,20 +347,10 @@ export function buildRoutes(): Record<string, Handler> {
           actorId: viewer.userId,
           releaseId: idParam(ctx.url),
           image: ctx.body,
-        }),
-      };
-    }),
-
-    'POST /api/release/cover/preview': guarded(async (ctx, viewer) => {
-      const body = parse(
-        z.object({ id: z.number().int().positive(), previewId: z.number().int().positive() }),
-        ctx.body,
-      );
-      return {
-        body: await replaceCoverWithPreview({
-          actorId: viewer.userId,
-          releaseId: body.id,
-          previewId: body.previewId,
+          source: parse(
+            z.enum(['upload', 'collage', 'frame']).default('upload'),
+            ctx.url.searchParams.get('source') ?? undefined,
+          ),
         }),
       };
     }),

@@ -15,7 +15,7 @@ import {
   tierLabel,
   userCell,
 } from './format.js';
-import { mediaSrc } from './cover.js';
+import { COLLAGE_LIMIT, mediaSrc } from './cover.js';
 
 const waitingTime = (iso) => html`<span class="num">${ago(iso).replace(' назад', '')}</span>`;
 const closeButton = html`<button class="ops-btn ghost icon" data-close title="Закрыть (Esc)" aria-label="Закрыть">${icon('x')}</button>`;
@@ -614,13 +614,31 @@ export function releasesView(data) {
   })}`;
 }
 
-/** pending — ещё не применённый выбор: { kind: 'file', url } или { kind: 'preview', previewId }. */
+/** Сетка кадров с номерами выбора. picked — имена файлов в порядке нажатий. */
+function frameGrid({ items, picked, full }) {
+  return html`<div class="preview-grid">
+    ${items.map((item) => {
+      const order = picked.indexOf(item.image) + 1;
+      const label = item.name ?? 'Кадр релиза';
+      return html`<button type="button" class="preview-pick" data-cover-frame="${item.image}" title="${label}" aria-label="${label}"
+        aria-pressed="${String(order > 0)}" ${full && !order ? raw('disabled') : ''}>
+        <img src="${mediaSrc(item.image)}" alt="" loading="lazy" />${order && picked.length > 1 ? html`<span class="pick-order num">${order}</span>` : ''}</button>`;
+    })}
+  </div>`;
+}
+
+/**
+ * pending — ещё не применённый выбор: { kind: 'file', url } или { kind: 'frames', names, url }.
+ * Один кадр становится обложкой как есть, несколько — коллажем; url появляется, когда картинка собрана.
+ */
 export function releaseDrawer(release, pending) {
-  const picked = pending?.kind === 'preview' ? release.previews.find((preview) => preview.id === pending.previewId) : null;
-  const nextSrc = pending?.kind === 'file' ? pending.url : picked ? mediaSrc(picked.image) : null;
+  const picked = pending?.kind === 'frames' ? pending.names : [];
+  const nextSrc = pending?.url ?? null;
+  const full = picked.length >= COLLAGE_LIMIT;
   const currentCover = release.cover
     ? html`<img class="cover-image" src="${mediaSrc(release.cover)}" alt="Обложка «${release.studio}»" />`
     : html`<div class="cover-image empty">${icon('image')}Обложки нет</div>`;
+  const hasFrames = release.frames.length + release.previews.length > 0;
   return html`<div class="ops-drawer-head">
       <div class="grow">
         <div class="ops-drawer-title">${release.studio}</div>
@@ -637,10 +655,12 @@ export function releaseDrawer(release, pending) {
         ? html`<div class="ops-line"><span class="ops-status warn">${icon('circle-alert')}${STALE_POST}</span>
             <button class="ops-btn sm" data-action="cover-post">${icon('refresh-cw')}Заменить в посте</button></div>`
         : ''}
-      ${nextSrc
+      ${pending
         ? html`<div class="cover-compare">
             <figure><figcaption class="section-title">Сейчас</figcaption>${currentCover}</figure>
-            <figure><figcaption class="section-title">Станет</figcaption><img class="cover-image" src="${nextSrc}" alt="Новая обложка" /></figure>
+            <figure><figcaption class="section-title">Станет</figcaption>${nextSrc
+              ? html`<img class="cover-image" src="${nextSrc}" alt="Новая обложка" />`
+              : html`<div class="ops-skeleton cover-building"></div>`}</figure>
           </div>`
         : currentCover}
       <div class="stack">
@@ -648,24 +668,25 @@ export function releaseDrawer(release, pending) {
         <div class="ops-line">
           <label class="ops-btn" for="cover-file">${icon('upload')}Загрузить файл</label>
           <input class="visually-hidden" id="cover-file" type="file" accept="image/*" />
+          ${hasFrames ? html`<span class="ops-hint">${full ? `Выбрано ${COLLAGE_LIMIT} кадров — это предел` : `или выбери кадры ниже: несколько соберутся в коллаж в порядке выбора, до ${COLLAGE_LIMIT}`}</span>` : ''}
         </div>
       </div>
+      ${release.frames.length
+        ? html`<div class="stack">
+            <h3 class="section-title">Кадры релиза · ${release.frames.length}</h3>
+            ${frameGrid({ items: release.frames, picked, full })}
+          </div>`
+        : ''}
       ${release.previews.length
         ? html`<div class="stack">
-            <h3 class="section-title">Или превью модели · ${release.previews.length}</h3>
-            <div class="preview-grid">
-              ${release.previews.map(
-                (preview) => html`<button type="button" class="preview-pick" data-cover-preview="${preview.id}" title="${preview.name}"
-                  aria-label="${preview.name}" aria-pressed="${String(pending?.previewId === preview.id)}" ${preview.image === release.cover ? raw('disabled') : ''}>
-                  <img src="${mediaSrc(preview.image)}" alt="" loading="lazy" /></button>`,
-              )}
-            </div>
+            <h3 class="section-title">Превью моделей · ${release.previews.length}</h3>
+            ${frameGrid({ items: release.previews, picked, full })}
           </div>`
         : ''}
     </div>
-    ${nextSrc
+    ${pending
       ? html`<div class="ops-drawer-foot">
-          <button class="ops-btn primary" data-action="cover-apply">${icon('check')}Заменить обложку</button>
+          <button class="ops-btn primary" data-action="cover-apply" ${nextSrc ? '' : raw('disabled')}>${icon('check')}Заменить обложку</button>
           <button class="ops-btn" data-action="cover-cancel">Отмена</button>
           <span class="ops-hint grow">${release.postUrl ? 'Сменится в Логове и в посте канала' : 'Сменится только в Логове: поста в канале нет'}</span>
         </div>`
@@ -737,7 +758,7 @@ export function journalDetail(entry) {
       return TROPHY_TITLES[detail.key] ?? detail.key;
     case 'release.cover':
     case 'release.cover_post':
-      return `${capital(periodLabel(detail.period))}${{ failed: ' · пост остался прежним', none: ' · поста в канале нет' }[detail.post] ?? ''}`;
+      return `${capital(periodLabel(detail.period))}${{ collage: ' · коллаж из кадров', frame: ' · кадр релиза' }[detail.source] ?? ''}${{ failed: ' · пост остался прежним', none: ' · поста в канале нет' }[detail.post] ?? ''}`;
     default:
       return '';
   }

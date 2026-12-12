@@ -53,6 +53,9 @@ export async function readReleaseMedia(
   }
 }
 
+/** Откуда взялась новая обложка — для журнала совета. */
+export type CoverSource = 'upload' | 'collage' | 'frame';
+
 export type PostOutcome = 'replaced' | 'failed' | 'none';
 
 export interface CoverResult {
@@ -182,7 +185,7 @@ async function applyCover(input: {
   release: ReleaseRow;
   cover: string;
   postImage: Buffer;
-  source: 'upload' | 'preview';
+  source: CoverSource;
 }): Promise<CoverResult> {
   const { release, cover } = input;
   const result = await replacePostPhoto({
@@ -220,6 +223,7 @@ export async function replaceCoverWithUpload(input: {
   actorId: number;
   releaseId: number;
   image: Buffer;
+  source: CoverSource;
 }): Promise<CoverResult> {
   const release = await findRelease(input.releaseId);
   const cover = await storeLairCover(input.image);
@@ -228,30 +232,7 @@ export async function replaceCoverWithUpload(input: {
     release,
     cover,
     postImage: input.image,
-    source: 'upload',
-  });
-}
-
-export async function replaceCoverWithPreview(input: {
-  actorId: number;
-  releaseId: number;
-  previewId: number;
-}): Promise<CoverResult> {
-  const release = await findRelease(input.releaseId);
-  const preview: { image: string } | undefined = await db('release_previews')
-    .where({ id: input.previewId, release_id: release.id })
-    .first('image');
-  const media = preview ? await readReleaseMedia(preview.image) : null;
-  if (!preview || !media) throw new HttpError(404, 'not_found', 'Превью не найдено');
-  if (preview.image === release.cover) {
-    throw new HttpError(409, 'same', 'Эта картинка уже стоит обложкой');
-  }
-  return applyCover({
-    actorId: input.actorId,
-    release,
-    cover: preview.image,
-    postImage: media.body,
-    source: 'preview',
+    source: input.source,
   });
 }
 
