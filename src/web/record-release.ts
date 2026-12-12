@@ -9,7 +9,8 @@ import { db } from '../db/client';
  *
  * Картинки к этому моменту уже лежат в каталоге медиа, здесь только их имена.
  * Повторная запись того же релиза (период + студия) обновляет его и заменяет
- * превью целиком — пайплайн можно перезапускать без дублей.
+ * превью целиком — пайплайн можно перезапускать без дублей. Обложку, которую
+ * совет заменил из админки (`cover_manual`), повторная запись не трогает.
  *
  *   ... record-release.js --missing   релизы без ссылки на пост (JSON в stdout)
  *   ... record-release.js --link      [{ period, studio, chatId, messageId }] из stdin:
@@ -48,7 +49,12 @@ export async function recordRelease(input: ReleaseInputT): Promise<number> {
     const [row] = await trx('releases')
       .insert({ period: input.period, studio: input.studio, ...fields })
       .onConflict(['period', 'studio'])
-      .merge(fields)
+      .merge({
+        ...fields,
+        cover: trx.raw(
+          'case when releases.cover_manual then releases.cover else excluded.cover end',
+        ),
+      })
       .returning('id');
     const releaseId = Number(row.id);
 

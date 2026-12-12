@@ -443,6 +443,72 @@ export async function listMonths(): Promise<MonthInfo[]> {
     });
 }
 
+// --- релизы ---------------------------------------------------------------
+
+export interface ReleaseItem {
+  id: number;
+  period: string;
+  studio: string;
+  pack: string | null;
+  /** Имя файла в каталоге медиа. */
+  cover: string | null;
+  models: number;
+  publishedAt: string;
+  postUrl: string | null;
+  /** В Логове обложка уже заменена, а в посте канала осталась прежняя. */
+  postStale: boolean;
+}
+
+export interface ReleaseCard extends ReleaseItem {
+  previews: Array<{ id: number; name: string; image: string }>;
+}
+
+interface ReleaseDbRow {
+  id: number;
+  period: string;
+  studio: string;
+  pack: string | null;
+  cover: string | null;
+  models: number | string;
+  published_at: Date;
+  chat_id: string | null;
+  message_id: string | null;
+  cover_post_stale: boolean;
+}
+
+const releaseItem = (row: ReleaseDbRow): ReleaseItem => ({
+  id: Number(row.id),
+  period: row.period,
+  studio: row.studio,
+  pack: row.pack,
+  cover: row.cover,
+  models: Number(row.models),
+  publishedAt: new Date(row.published_at).toISOString(),
+  postUrl: groupMessageUrl(row.chat_id, row.message_id),
+  postStale: Boolean(row.cover_post_stale),
+});
+
+export async function listReleases(): Promise<ReleaseItem[]> {
+  const rows: ReleaseDbRow[] = await db('releases').orderBy([
+    { column: 'period', order: 'desc' },
+    { column: 'studio', order: 'asc' },
+  ]);
+  return rows.map(releaseItem);
+}
+
+export async function readRelease(id: number): Promise<ReleaseCard | null> {
+  const row: ReleaseDbRow | undefined = await db('releases').where('id', id).first();
+  if (!row) return null;
+  const previews: Array<{ id: number; name: string; image: string }> = await db('release_previews')
+    .where('release_id', id)
+    .orderBy('ord')
+    .select('id', 'name', 'image');
+  return {
+    ...releaseItem(row),
+    previews: previews.map((preview) => ({ ...preview, id: Number(preview.id) })),
+  };
+}
+
 // --- сводка ---------------------------------------------------------------
 
 export interface DeskSummary {

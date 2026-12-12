@@ -28,11 +28,13 @@ import {
   listApplications,
   listMembers,
   listMonths,
+  listReleases,
   listSbp,
   ownedTiers,
   readApplication,
   readDesk,
   readMember,
+  readRelease,
   readSbpProof,
   thisPeriod,
   periodShift,
@@ -44,6 +46,12 @@ import {
   type JsonReply,
   type RequestContext,
 } from './http';
+import {
+  readReleaseMedia,
+  replaceCoverWithPreview,
+  replaceCoverWithUpload,
+  retryPostCover,
+} from './release-cover';
 import { chatTitles } from './titles';
 
 interface Viewer {
@@ -85,8 +93,14 @@ const AUDIT_KINDS = [
   'months',
   'scrolls',
   'trophies',
+  'releases',
   'access',
 ] as const;
+
+const COVER_UPLOAD_ROUTE = 'POST /api/release/cover';
+
+/** Маршруты, которым тело приходит картинкой: HTTP-слой отдаёт его Buffer-ом. */
+export const UPLOAD_ROUTES: ReadonlySet<string> = new Set([COVER_UPLOAD_ROUTE]);
 
 export function buildRoutes(): Record<string, Handler> {
   return {
@@ -313,6 +327,52 @@ export function buildRoutes(): Record<string, Handler> {
         months.flatMap((month) => [month.regular.chatId, month.plus.chatId]),
       );
       return { body: { items: months, titles: Object.fromEntries(titles), period: thisPeriod() } };
+    }),
+
+    'GET /api/releases': guarded(async () => ({ body: { items: await listReleases() } })),
+
+    'GET /api/release': guarded(async (ctx) => {
+      const release = await readRelease(idParam(ctx.url));
+      if (!release) throw new HttpError(404, 'not_found', 'Релиз не найден');
+      return { body: release };
+    }),
+
+    'GET /api/release/media': guarded(async (ctx) => {
+      const media = await readReleaseMedia(ctx.url.searchParams.get('name') ?? '');
+      if (!media) throw new HttpError(404, 'not_found');
+      return { binary: media.body, contentType: media.contentType };
+    }),
+
+    [COVER_UPLOAD_ROUTE]: guarded(async (ctx, viewer) => {
+      if (!Buffer.isBuffer(ctx.body) || ctx.body.length === 0) {
+        throw new HttpError(400, 'bad_request', 'Картинка не пришла');
+      }
+      return {
+        body: await replaceCoverWithUpload({
+          actorId: viewer.userId,
+          releaseId: idParam(ctx.url),
+          image: ctx.body,
+        }),
+      };
+    }),
+
+    'POST /api/release/cover/preview': guarded(async (ctx, viewer) => {
+      const body = parse(
+        z.object({ id: z.number().int().positive(), previewId: z.number().int().positive() }),
+        ctx.body,
+      );
+      return {
+        body: await replaceCoverWithPreview({
+          actorId: viewer.userId,
+          releaseId: body.id,
+          previewId: body.previewId,
+        }),
+      };
+    }),
+
+    'POST /api/release/cover/post': guarded(async (ctx, viewer) => {
+      const body = parse(z.object({ id: z.number().int().positive() }), ctx.body);
+      return { body: await retryPostCover({ actorId: viewer.userId, releaseId: body.id }) };
     }),
 
     'GET /api/journal': guarded(async (ctx) => {

@@ -25,9 +25,10 @@ async function request(path, options = {}) {
 
 export const get = (path) => request(path);
 
+/** Тело-Blob уходит как есть (картинка обложки), всё остальное — JSON. */
 export const post = (path, body) =>
   request(path, {
     method: 'POST',
-    headers: { 'content-type': 'application/json', 'x-lair-admin': '1' },
-    body: JSON.stringify(body ?? {}),
+    headers: { 'content-type': body instanceof Blob ? body.type : 'application/json', 'x-lair-admin': '1' },
+    body: body instanceof Blob ? body : JSON.stringify(body ?? {}),
   });

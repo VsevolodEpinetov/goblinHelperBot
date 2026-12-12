@@ -5,9 +5,10 @@ import { logger } from '../core/observability';
 import { connectRedis, redis } from '../core/redis';
 import { db } from '../db/client';
 
-import { buildRoutes } from './api';
+import { UPLOAD_ROUTES, buildRoutes } from './api';
 import { configureAuthNamespace } from './auth';
 import { startAdminServer } from './http';
+import { configureReleaseMedia } from './release-cover';
 
 /**
  * Админка совета: отдельный процесс рядом с ботом и мини-апкой.
@@ -27,15 +28,19 @@ const ALIASES = (process.env.ADMIN_ALIASES ?? '')
   .map((name) => name.trim())
   .filter(Boolean);
 const ADMIN_URL = process.env.ADMIN_URL ?? `http://${HOST}:${PORT}`;
+// Тот же каталог, из которого мини-апка отдаёт обложки и превью релизов.
+const MEDIA_DIR = process.env.ADMIN_MEDIA_DIR ?? process.env.WEB_MEDIA_DIR ?? '/media';
 
 async function main(): Promise<void> {
   await connectRedis();
   await db.raw('select 1');
   bot.botInfo = await bot.telegram.getMe();
   configureAuthNamespace(bot.botInfo.id);
+  configureReleaseMedia(MEDIA_DIR);
 
   const server = startAdminServer({
     routes: buildRoutes(),
+    uploadRoutes: UPLOAD_ROUTES,
     publicDir: PUBLIC_DIR,
     host: HOST,
     aliases: ALIASES,

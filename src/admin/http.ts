@@ -52,6 +52,8 @@ const MIME: Record<string, string> = {
 };
 
 const MAX_BODY_BYTES = 32 * 1024;
+const MAX_UPLOAD_BYTES = 12 * 1024 * 1024;
+const UPLOAD_TYPES: ReadonlySet<string> = new Set(['image/jpeg', 'image/png']);
 
 const BASE_HEADERS: Readonly<Record<string, string>> = {
   'x-content-type-options': 'nosniff',
@@ -65,16 +67,23 @@ const BASE_HEADERS: Readonly<Record<string, string>> = {
     "base-uri 'none'; form-action 'none'",
 };
 
-async function readBody(req: IncomingMessage): Promise<unknown> {
+/** Обычное тело — JSON до 32 КБ. Маршрут из uploadRoutes получает картинку как есть, Buffer-ом. */
+async function readBody(input: { req: IncomingMessage; upload: boolean }): Promise<unknown> {
+  const { req, upload } = input;
   if (req.method !== 'POST') return undefined;
+  if (upload && !UPLOAD_TYPES.has(req.headers['content-type'] ?? '')) {
+    throw new HttpError(415, 'not_image', 'Нужна картинка JPEG или PNG');
+  }
+  const limit = upload ? MAX_UPLOAD_BYTES : MAX_BODY_BYTES;
   const chunks: Buffer[] = [];
   let size = 0;
   for await (const chunk of req) {
     const buffer = chunk as Buffer;
     size += buffer.length;
-    if (size > MAX_BODY_BYTES) throw new HttpError(413, 'too_large');
+    if (size > limit) throw new HttpError(413, 'too_large', 'Файл слишком большой');
     chunks.push(buffer);
   }
+  if (upload) return Buffer.concat(chunks);
   if (chunks.length === 0) return undefined;
   try {
     return JSON.parse(Buffer.concat(chunks).toString('utf8'));
@@ -104,6 +113,8 @@ function readCookie(header: string | undefined, name: string): string | undefine
 
 export interface AdminServerOptions {
   routes: Record<string, Handler>;
+  /** Ключи маршрутов (`POST /api/…`), которым тело приходит картинкой, а не JSON. */
+  uploadRoutes?: ReadonlySet<string>;
   publicDir: string;
   host: string;
   /** Другие допустимые заголовки Host, целиком: имя за nginx (`lair-admin.deadnode.dev`) или имя с портом. */
@@ -161,7 +172,8 @@ export function startAdminServer(options: AdminServerOptions): Server {
     const url = new URL(req.url ?? '/', `http://${expectedHost}`);
 
     if (url.pathname.startsWith('/api/')) {
-      const handler = options.routes[`${req.method ?? 'GET'} ${url.pathname}`];
+      const routeKey = `${req.method ?? 'GET'} ${url.pathname}`;
+      const handler = options.routes[routeKey];
       if (!handler) {
         sendJson(res, 404, { error: 'not_found' });
         return;
@@ -175,7 +187,7 @@ export function startAdminServer(options: AdminServerOptions): Server {
         reply = await handler({
           req,
           url,
-          body: await readBody(req),
+          body: await readBody({ req, upload: options.uploadRoutes?.has(routeKey) ?? false }),
           sessionToken: readCookie(req.headers.cookie, options.cookieName),
           remoteAddress: clientAddress(req),
         });

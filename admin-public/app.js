@@ -1,6 +1,7 @@
 import { classes, confirmDialog, html, icon, patch, searchSelect, themeSwitch, whileBusy } from './ops.js';
 import { ApiError, get, post } from './api.js';
 import { GRANTABLE_ROLES, ROLE_LABELS, ROLE_RANK, TROPHY_TITLES, capital, grantChoices, params, periodLabel, rub, tierLabel } from './format.js';
+import { toJpeg } from './cover.js';
 import {
   applicationDrawer,
   applicationsView,
@@ -12,6 +13,8 @@ import {
   membersView,
   monthDrawer,
   monthsView,
+  releaseDrawer,
+  releasesView,
   sbpDrawer,
   sbpView,
 } from './views.js';
@@ -29,7 +32,13 @@ const SECTIONS = [
     ],
   },
   { title: 'Люди', items: [{ key: 'members', label: 'Участники', icon: 'users' }] },
-  { title: 'Логово', items: [{ key: 'months', label: 'Месяцы и чаты', icon: 'calendar', count: (counts) => counts.months, attn: true }] },
+  {
+    title: 'Логово',
+    items: [
+      { key: 'months', label: 'Месяцы и чаты', icon: 'calendar', count: (counts) => counts.months, attn: true },
+      { key: 'releases', label: 'Релизы', icon: 'package' },
+    ],
+  },
   { title: 'Совет', items: [{ key: 'journal', label: 'Журнал', icon: 'history' }] },
 ];
 const ALL_ITEMS = SECTIONS.flatMap((section) => section.items);
@@ -48,6 +57,8 @@ const state = {
   login: null,
   loadedAt: null,
   grant: { period: null, tier: 'regular', scrollKind: 'common', scrollAmount: 1 },
+  // Выбранная, но ещё не применённая обложка: { releaseId, kind: 'file', blob, url } или { releaseId, kind: 'preview', previewId }.
+  cover: null,
 };
 
 // --- данные: кэш по адресу запроса --------------------------------------------
@@ -135,6 +146,7 @@ function listPath(tab) {
   if (tab === 'sbp') return `/api/sbp?status=${query.get('status') ?? 'pending'}`;
   if (tab === 'members') return '/api/members';
   if (tab === 'months') return '/api/months';
+  if (tab === 'releases') return '/api/releases';
   if (tab === 'journal') {
     const kind = query.get('kind');
     return `/api/journal${kind && kind !== 'all' ? `?kind=${kind}` : ''}`;
@@ -146,6 +158,7 @@ function drawerPath(tab, id) {
   if (tab === 'applications') return `/api/application?id=${id}`;
   if (tab === 'sbp') return `/api/sbp/item?id=${id}`;
   if (tab === 'members') return `/api/member?id=${id}`;
+  if (tab === 'releases') return `/api/release?id=${id}`;
   return null;
 }
 
@@ -227,6 +240,7 @@ function bodyMarkup(tab, data) {
   if (tab === 'sbp') return sbpView(data);
   if (tab === 'members') return membersView();
   if (tab === 'months') return monthsView(data);
+  if (tab === 'releases') return releasesView(data);
   if (tab === 'journal') return journalView({ items: data.items, more: data.items.length >= 100 && !data.exhausted });
   return '';
 }
@@ -262,6 +276,7 @@ function drawerMarkup(tab, id, listData) {
     if (failure) return { wide: false, markup: html`<div class="ops-drawer-head"><div class="grow"></div><button class="ops-btn ghost icon" data-close aria-label="Закрыть">${icon('x')}</button></div>${errorBlock(failure)}` };
     return { wide: tab !== 'applications', markup: html`<div class="ops-drawer-body">${skeleton}</div>` };
   }
+  if (tab === 'releases') return { wide: true, markup: releaseDrawer(data, state.cover) };
   if (tab === 'applications') return { wide: false, markup: applicationDrawer(data) };
   if (tab === 'sbp') return { wide: true, markup: sbpDrawer(data) };
   if (tab === 'members') {
@@ -308,18 +323,30 @@ function renderDrawer(tab, listData) {
   if (!opened) {
     drawer.innerHTML = '';
     delete drawer.dataset.shown;
+    delete drawer.dataset.shownId;
     return;
   }
   const markup = String(opened.markup);
   if (drawer.dataset.shown === markup) return;
+  // Перерисовка той же карточки (выбрали превью, сменили вкладку) не должна сбрасывать прокрутку.
+  const scrolled = drawer.dataset.shownId === id ? (drawer.querySelector('.ops-drawer-body')?.scrollTop ?? 0) : 0;
   drawer.innerHTML = markup;
   drawer.dataset.shown = markup;
+  drawer.dataset.shownId = id;
+  const drawerBody = drawer.querySelector('.ops-drawer-body');
+  if (drawerBody) drawerBody.scrollTop = scrolled;
   mountSelects(tab, id);
+}
+
+function dropCover() {
+  if (state.cover?.url) URL.revokeObjectURL(state.cover.url);
+  state.cover = null;
 }
 
 function render() {
   if (!state.me) return;
   const tab = currentTab();
+  if (state.cover && (tab !== 'releases' || String(state.cover.releaseId) !== params().get('id'))) dropCover();
   renderNav(tab);
   renderHeader(tab);
   const listData = renderBody(tab);
@@ -385,7 +412,9 @@ async function mutate(control, path, payload, doneText) {
       const result = await post(path, payload);
       forget();
       await refreshCounts();
-      toast(typeof doneText === 'function' ? doneText(result) : doneText);
+      const done = typeof doneText === 'function' ? doneText(result) : doneText;
+      if (typeof done === 'string') toast(done);
+      else toast(done.text, done.level);
     } catch (error) {
       if (error.status === 401) return showLogin();
       // Кто-то решил раньше — данные устарели, перечитываем их в любом случае.
@@ -440,6 +469,24 @@ async function runAction(button) {
     );
   }
 
+  if (action === 'cover-cancel') {
+    dropCover();
+    return render();
+  }
+  if (action === 'cover-apply') {
+    const cover = state.cover;
+    if (!cover) return;
+    const done = (result) => {
+      dropCover();
+      return coverOutcome(result, { replaced: 'Обложка заменена в Логове и в посте канала', none: 'Обложка заменена в Логове. Поста в канале у релиза нет' });
+    };
+    if (cover.kind === 'file') return mutate(button, `/api/release/cover?id=${cover.releaseId}`, cover.blob, done);
+    return mutate(button, '/api/release/cover/preview', { id: cover.releaseId, previewId: cover.previewId }, done);
+  }
+  if (action === 'cover-post') {
+    return mutate(button, '/api/release/cover/post', { id: Number(params().get('id')) }, (result) => coverOutcome(result, { replaced: 'Обложка в посте канала заменена' }));
+  }
+
   const member = openMember();
   if (!member) return;
   if (action === 'role-remove') {
@@ -471,6 +518,27 @@ async function runAction(button) {
   }
 }
 
+function coverOutcome(result, texts) {
+  if (result.post === 'failed') return { text: `В Логове обложка новая, пост в канале остался прежним: ${result.reason}`, level: 'danger' };
+  return texts[result.post];
+}
+
+async function pickCoverFile(input) {
+  const [file] = input.files;
+  const releaseId = Number(params().get('id'));
+  if (!file || !releaseId) return;
+  let blob;
+  try {
+    blob = await toJpeg(file);
+  } catch {
+    input.value = '';
+    return toast('Файл не читается как картинка', 'danger');
+  }
+  dropCover();
+  state.cover = { releaseId, kind: 'file', blob, url: URL.createObjectURL(blob) };
+  render();
+}
+
 async function loadMoreJournal(button) {
   const path = listPath('journal');
   const data = cache.get(path);
@@ -489,7 +557,7 @@ async function loadMoreJournal(button) {
 
 // --- события ----------------------------------------------------------------
 
-const JOURNAL_TABS = { member: 'members', month: 'months' };
+const JOURNAL_TABS = { member: 'members', month: 'months', release: 'releases' };
 
 document.addEventListener('click', async (event) => {
   const target = event.target;
@@ -509,6 +577,12 @@ document.addEventListener('click', async (event) => {
   const tierButton = target.closest('[data-grant-tier]');
   if (tierButton) {
     state.grant.tier = tierButton.dataset.grantTier;
+    return render();
+  }
+  const previewButton = target.closest('[data-cover-preview]');
+  if (previewButton) {
+    dropCover();
+    state.cover = { releaseId: Number(params().get('id')), kind: 'preview', previewId: Number(previewButton.dataset.coverPreview) };
     return render();
   }
   const kindButton = target.closest('[data-scroll-kind]');
@@ -542,6 +616,10 @@ document.addEventListener('input', (event) => {
   history.replaceState(null, '', `?${next}`);
   const data = cache.get('/api/members');
   if (data) patch(document.getElementById('members-table'), membersTable(data));
+});
+
+document.addEventListener('change', (event) => {
+  if (event.target.id === 'cover-file') pickCoverFile(event.target);
 });
 
 document.addEventListener('keydown', (event) => {

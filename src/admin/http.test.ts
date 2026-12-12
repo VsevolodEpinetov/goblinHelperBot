@@ -22,10 +22,14 @@ const server = startAdminServer({
       body: { ok: true },
       setSession: { token: 'abc', maxAgeSeconds: 60 },
     }),
+    'POST /api/upload': async (ctx) => ({
+      body: { bytes: Buffer.isBuffer(ctx.body) ? ctx.body.length : null },
+    }),
     'GET /api/denied': async () => {
       throw new HttpError(409, 'taken', 'Уже решено');
     },
   },
+  uploadRoutes: new Set(['POST /api/upload']),
   publicDir: dir,
   host: '127.0.0.1',
   aliases: [`localhost:${port}`],
@@ -111,6 +115,33 @@ describe('admin http', () => {
     });
     expect(response.status).toBe(200);
     expect(await response.json()).toEqual({ got: { id: 1 }, session: 'abc' });
+  });
+
+  it('hands an image body to an upload route as a Buffer', async () => {
+    const response = await fetch(`${base}/api/upload`, {
+      method: 'POST',
+      body: new Uint8Array(40_000),
+      headers: { 'content-type': 'image/jpeg', 'x-lair-admin': '1' },
+    });
+    expect(await response.json()).toEqual({ bytes: 40_000 });
+  });
+
+  it('refuses a non-image body on an upload route', async () => {
+    const response = await fetch(`${base}/api/upload`, {
+      method: 'POST',
+      body: '{}',
+      headers: { 'content-type': 'application/json', 'x-lair-admin': '1' },
+    });
+    expect(response.status).toBe(415);
+  });
+
+  it('keeps the small body limit on ordinary routes', async () => {
+    const response = await fetch(`${base}/api/thing`, {
+      method: 'POST',
+      body: new Uint8Array(40_000),
+      headers: { 'content-type': 'image/jpeg', 'x-lair-admin': '1' },
+    });
+    expect(response.status).toBe(413);
   });
 
   it('turns HttpError into its status and user message', async () => {

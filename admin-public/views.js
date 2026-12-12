@@ -15,6 +15,7 @@ import {
   tierLabel,
   userCell,
 } from './format.js';
+import { mediaSrc } from './cover.js';
 
 const waitingTime = (iso) => html`<span class="num">${ago(iso).replace(' назад', '')}</span>`;
 const closeButton = html`<button class="ops-btn ghost icon" data-close title="Закрыть (Esc)" aria-label="Закрыть">${icon('x')}</button>`;
@@ -572,6 +573,105 @@ export function monthDrawer(month, titles) {
     </div>`;
 }
 
+// --- релизы ---------------------------------------------------------------
+
+const STALE_POST = 'В посте канала прежняя обложка';
+
+function releaseThumb(release) {
+  return release.cover
+    ? html`<img class="release-thumb" src="${mediaSrc(release.cover)}" alt="" loading="lazy" />`
+    : html`<span class="release-thumb empty">${icon('image')}</span>`;
+}
+
+export function releasesView(data) {
+  const openId = Number(params().get('id'));
+  const narrow = Boolean(openId);
+  const periods = [...new Set(data.items.map((release) => release.period))];
+  if (!periods.length) return html`<div class="ops-empty">${icon('package')}Релизы в Логово ещё не публиковались</div>`;
+  return html`${periods.map((period) => {
+    const releases = data.items.filter((release) => release.period === period);
+    return html`<div class="ops-group-head">${icon('calendar')}${capital(periodLabel(period))}<span class="ops-count">${releases.length}</span></div>
+      <div class="${classes('ops-table', narrow ? 'cols-releases-narrow' : 'cols-releases')}">
+        <div class="ops-tr ops-thead"><span></span><span>Студия</span>
+          ${narrow ? '' : html`<span>Пост в канале</span><span class="right">Моделей</span><span class="right">Опубликован</span>`}</div>
+        ${releases.map(
+          (release) => html`<div class="${classes('ops-tr clickable middle', release.id === openId && 'is-selected')}" data-open-id="${release.id}">
+            ${releaseThumb(release)}
+            <div class="ops-cell"><div class="strong ops-ellipsis">${release.studio}</div>
+              ${release.pack ? html`<div class="ops-sub ops-ellipsis">${release.pack}</div>` : ''}</div>
+            ${narrow
+              ? ''
+              : html`<span>${release.postStale
+                    ? html`<span class="ops-status warn">${icon('circle-alert')}прежняя обложка</span>`
+                    : release.postUrl
+                      ? html`<span class="t3">есть</span>`
+                      : html`<span class="t3">нет</span>`}</span>
+                  <span class="num right">${release.models}</span>
+                  <span class="num right t3">${clock(release.publishedAt)}</span>`}
+          </div>`,
+        )}
+      </div>`;
+  })}`;
+}
+
+/** pending — ещё не применённый выбор: { kind: 'file', url } или { kind: 'preview', previewId }. */
+export function releaseDrawer(release, pending) {
+  const picked = pending?.kind === 'preview' ? release.previews.find((preview) => preview.id === pending.previewId) : null;
+  const nextSrc = pending?.kind === 'file' ? pending.url : picked ? mediaSrc(picked.image) : null;
+  const currentCover = release.cover
+    ? html`<img class="cover-image" src="${mediaSrc(release.cover)}" alt="Обложка «${release.studio}»" />`
+    : html`<div class="cover-image empty">${icon('image')}Обложки нет</div>`;
+  return html`<div class="ops-drawer-head">
+      <div class="grow">
+        <div class="ops-drawer-title">${release.studio}</div>
+        <div class="ops-meta">
+          <span>${capital(periodLabel(release.period))}</span>
+          ${release.pack ? html`<span>${release.pack}</span>` : ''}
+          ${release.postUrl ? html`<a href="${release.postUrl}" target="_blank" rel="noopener">пост в канале</a>` : html`<span>поста в канале нет</span>`}
+        </div>
+      </div>
+      ${closeButton}
+    </div>
+    <div class="ops-drawer-body">
+      ${release.postStale
+        ? html`<div class="ops-line"><span class="ops-status warn">${icon('circle-alert')}${STALE_POST}</span>
+            <button class="ops-btn sm" data-action="cover-post">${icon('refresh-cw')}Заменить в посте</button></div>`
+        : ''}
+      ${nextSrc
+        ? html`<div class="cover-compare">
+            <figure><figcaption class="section-title">Сейчас</figcaption>${currentCover}</figure>
+            <figure><figcaption class="section-title">Станет</figcaption><img class="cover-image" src="${nextSrc}" alt="Новая обложка" /></figure>
+          </div>`
+        : currentCover}
+      <div class="stack">
+        <h3 class="section-title">Новая обложка</h3>
+        <div class="ops-line">
+          <label class="ops-btn" for="cover-file">${icon('upload')}Загрузить файл</label>
+          <input class="visually-hidden" id="cover-file" type="file" accept="image/*" />
+        </div>
+      </div>
+      ${release.previews.length
+        ? html`<div class="stack">
+            <h3 class="section-title">Или превью модели · ${release.previews.length}</h3>
+            <div class="preview-grid">
+              ${release.previews.map(
+                (preview) => html`<button type="button" class="preview-pick" data-cover-preview="${preview.id}" title="${preview.name}"
+                  aria-label="${preview.name}" aria-pressed="${String(pending?.previewId === preview.id)}" ${preview.image === release.cover ? raw('disabled') : ''}>
+                  <img src="${mediaSrc(preview.image)}" alt="" loading="lazy" /></button>`,
+              )}
+            </div>
+          </div>`
+        : ''}
+    </div>
+    ${nextSrc
+      ? html`<div class="ops-drawer-foot">
+          <button class="ops-btn primary" data-action="cover-apply">${icon('check')}Заменить обложку</button>
+          <button class="ops-btn" data-action="cover-cancel">Отмена</button>
+          <span class="ops-hint grow">${release.postUrl ? 'Сменится в Логове и в посте канала' : 'Сменится только в Логове: поста в канале нет'}</span>
+        </div>`
+      : ''}`;
+}
+
 // --- журнал ---------------------------------------------------------------
 
 export const JOURNAL_KINDS = [
@@ -582,6 +682,7 @@ export const JOURNAL_KINDS = [
   ['months', 'Месяцы'],
   ['scrolls', 'Свитки'],
   ['trophies', 'Трофеи'],
+  ['releases', 'Релизы'],
   ['access', 'Входы'],
 ];
 
@@ -601,6 +702,8 @@ export function journalAction(entry) {
     'month.bind': 'Завёл канал месяца',
     'scroll.grant': 'Выдал свитки',
     'trophy.grant': 'Выдал трофей',
+    'release.cover': 'Заменил обложку релиза',
+    'release.cover_post': 'Заменил обложку в посте',
     'access.login': 'Вошёл в админку',
   };
   return labels[entry.action] ?? entry.action;
@@ -632,6 +735,9 @@ export function journalDetail(entry) {
       return `${detail.kind === 'rare' ? 'редкий' : 'простой'} +${detail.amount}, стало ${detail.balance}`;
     case 'trophy.grant':
       return TROPHY_TITLES[detail.key] ?? detail.key;
+    case 'release.cover':
+    case 'release.cover_post':
+      return `${capital(periodLabel(detail.period))}${{ failed: ' · пост остался прежним', none: ' · поста в канале нет' }[detail.post] ?? ''}`;
     default:
       return '';
   }
@@ -640,6 +746,7 @@ export function journalDetail(entry) {
 function journalTarget(entry) {
   if (!entry.target) return '';
   if (entry.target.type === 'month') return capital(periodLabel(entry.target.id));
+  if (entry.target.type === 'release') return entry.detail.studio ?? `релиз ${entry.target.id}`;
   return entry.target.name ?? `id ${entry.target.id}`;
 }
 
