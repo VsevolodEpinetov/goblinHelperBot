@@ -9,6 +9,7 @@ import { UPLOAD_ROUTES, buildRoutes } from './api';
 import { configureAuthNamespace } from './auth';
 import { startAdminServer } from './http';
 import { configureReleaseMedia } from './release-cover';
+import { configureSharing } from './sharing';
 
 /**
  * Админка совета: отдельный процесс рядом с ботом и мини-апкой.
@@ -30,6 +31,8 @@ const ALIASES = (process.env.ADMIN_ALIASES ?? '')
 const ADMIN_URL = process.env.ADMIN_URL ?? `http://${HOST}:${PORT}`;
 // Тот же каталог, из которого мини-апка отдаёт обложки и превью релизов.
 const MEDIA_DIR = process.env.ADMIN_MEDIA_DIR ?? process.env.WEB_MEDIA_DIR ?? '/media';
+// Сюда пайплайн кладёт снимок шеринга; в выкат каталог не входит и его переживает.
+const DATA_DIR = process.env.ADMIN_DATA_DIR ?? join(process.cwd(), 'data');
 
 async function main(): Promise<void> {
   await connectRedis();
@@ -37,6 +40,7 @@ async function main(): Promise<void> {
   bot.botInfo = await bot.telegram.getMe();
   configureAuthNamespace(bot.botInfo.id);
   configureReleaseMedia(MEDIA_DIR);
+  configureSharing(DATA_DIR);
 
   const server = startAdminServer({
     routes: buildRoutes(),

@@ -2,6 +2,7 @@ import { mkdtempSync, writeFileSync } from 'node:fs';
 import { request } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { gzipSync } from 'node:zlib';
 
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 
@@ -24,6 +25,11 @@ const server = startAdminServer({
     }),
     'POST /api/upload': async (ctx) => ({
       body: { bytes: Buffer.isBuffer(ctx.body) ? ctx.body.length : null },
+    }),
+    'GET /api/packed': async () => ({
+      binary: gzipSync(JSON.stringify({ months: ['2026_11'] })),
+      contentType: 'application/json; charset=utf-8',
+      encoding: 'gzip',
     }),
     'GET /api/denied': async () => {
       throw new HttpError(409, 'taken', 'Уже решено');
@@ -124,6 +130,12 @@ describe('admin http', () => {
       headers: { 'content-type': 'image/jpeg', 'x-lair-admin': '1' },
     });
     expect(await response.json()).toEqual({ bytes: 40_000 });
+  });
+
+  it('marks a pre-compressed reply so the browser unpacks it', async () => {
+    const response = await fetch(`${base}/api/packed`);
+    expect(response.headers.get('content-encoding')).toBe('gzip');
+    expect(await response.json()).toEqual({ months: ['2026_11'] });
   });
 
   it('refuses a non-image body on an upload route', async () => {

@@ -37,6 +37,8 @@ export interface BinaryReply {
   status?: number;
   binary: Buffer;
   contentType: string;
+  /** Тело уже сжато: браузер разожмёт сам. */
+  encoding?: 'gzip';
 }
 
 export type Handler = (ctx: RequestContext) => Promise<JsonReply | BinaryReply>;
@@ -203,6 +205,7 @@ export function startAdminServer(options: AdminServerOptions): Server {
           ...BASE_HEADERS,
           'content-type': reply.contentType,
           'cache-control': 'private, max-age=300',
+          ...(reply.encoding ? { 'content-encoding': reply.encoding } : {}),
         });
         res.end(reply.binary);
         return;

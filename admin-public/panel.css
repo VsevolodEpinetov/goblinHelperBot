@@ -356,3 +356,271 @@ label.ops-btn {
 .ops-line:has(#cover-file:focus-visible) > label.ops-btn {
   box-shadow: 0 0 0 3px var(--accent-bg);
 }
+
+/* --- шеринг: матрица «студия × месяц» --- */
+.ops-body:has(> #sharing-area) {
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+.share-filters {
+  flex-wrap: wrap;
+  row-gap: 8px;
+}
+.share-area {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  border-top: 1px solid var(--line);
+  position: relative;
+}
+.share-canvas {
+  position: relative;
+  min-height: 100%;
+}
+/* Линия перед каждым январём: одна на все строки, поэтому фоном. */
+.share-lines {
+  position: absolute;
+  inset: 0 0 0 260px;
+  pointer-events: none;
+  background-image: linear-gradient(to right, var(--line) 1px, transparent 1px);
+  background-size: var(--year) 100%;
+  background-position-x: var(--january);
+}
+.share-head {
+  position: sticky;
+  top: 0;
+  z-index: 3;
+  height: 40px;
+  background: var(--bg);
+  border-bottom: 1px solid var(--line);
+}
+.share-corner {
+  position: sticky;
+  left: 0;
+  z-index: 1;
+  width: 260px;
+  height: 39px;
+  padding: 0 12px 6px 24px;
+  display: flex;
+  align-items: flex-end;
+  background: var(--bg);
+  border-right: 1px solid var(--line);
+  color: var(--text3);
+  font-size: var(--fs-xs);
+}
+.share-month {
+  position: absolute;
+  top: 0;
+  width: 22px;
+  height: 39px;
+  display: flex;
+  flex-direction: column;
+  justify-content: flex-end;
+  padding-bottom: 6px;
+  text-align: center;
+  font: 10px var(--mono);
+  color: var(--text3);
+}
+.share-month.january {
+  border-left: 1px solid var(--line);
+}
+.share-year {
+  height: 14px;
+  color: var(--text2);
+  white-space: nowrap;
+  text-align: left;
+  padding-left: 3px;
+}
+.share-row {
+  position: absolute;
+  left: 0;
+  right: 0;
+  height: 26px;
+  border-bottom: 1px solid var(--line2);
+}
+.share-row:hover,
+.share-row.is-selected {
+  background: var(--sel);
+}
+.share-name {
+  all: unset;
+  box-sizing: border-box;
+  position: sticky;
+  left: 0;
+  z-index: 2;
+  display: block;
+  width: 260px;
+  height: 25px;
+  line-height: 25px;
+  padding: 0 12px 0 24px;
+  background: var(--bg);
+  border-right: 1px solid var(--line);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  cursor: pointer;
+}
+.share-row:hover > .share-name,
+.share-row.is-selected > .share-name {
+  background: var(--sel);
+}
+.share-name > .num {
+  display: inline-block;
+  min-width: 34px;
+  color: var(--text3);
+  font-size: var(--fs-xs);
+}
+.share-name:focus-visible,
+.share-cell:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+.share-cell {
+  all: unset;
+  box-sizing: border-box;
+  position: absolute;
+  top: 4px;
+  width: 17px;
+  height: 17px;
+  border-radius: var(--r-s);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  color: var(--text);
+}
+.share-cell > i {
+  font-size: 11px;
+}
+.share-cell > i > svg {
+  stroke-width: 3;
+}
+.share-cell.level-0 {
+  box-shadow: inset 0 0 0 1px var(--btn-line);
+}
+.share-cell.level-1 {
+  background: color-mix(in srgb, var(--accent) 22%, var(--bg));
+}
+.share-cell.level-2 {
+  background: color-mix(in srgb, var(--accent) 45%, var(--bg));
+}
+.share-cell.level-3 {
+  background: color-mix(in srgb, var(--accent) 72%, var(--bg));
+  color: var(--on-accent);
+}
+.share-cell.level-4 {
+  background: var(--accent);
+  color: var(--on-accent);
+}
+.share-cell:hover,
+.share-cell.is-picked {
+  outline: 2px solid var(--text);
+  outline-offset: 1px;
+}
+.share-legend {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--text3);
+  font-size: var(--fs-xs);
+}
+.share-legend .share-cell {
+  position: static;
+  cursor: default;
+  outline: none;
+}
+.share-legend > .share-cell {
+  margin-left: 10px;
+}
+.share-ramp {
+  display: inline-flex;
+  gap: 2px;
+}
+.share-none {
+  position: sticky;
+  left: 0;
+}
+.share-tip {
+  position: fixed;
+  z-index: 60;
+  pointer-events: none;
+  min-width: 200px;
+  max-width: 360px;
+  padding: 10px 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: var(--r-m);
+  box-shadow: var(--pop-shadow);
+  font-size: var(--fs-s);
+}
+.share-tip[hidden] {
+  display: none;
+}
+.share-tip dl {
+  margin: 0;
+  display: grid;
+  grid-template-columns: auto 1fr auto;
+  gap: 2px 10px;
+}
+.share-tip dd {
+  margin: 0;
+}
+.share-tip dt,
+.share-source {
+  font: var(--fs-xs) var(--mono);
+  text-transform: uppercase;
+  color: var(--accent);
+}
+.share-file {
+  font: var(--fs-xs) var(--mono);
+  color: var(--text3);
+  overflow-wrap: anywhere;
+}
+.share-source-line {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  white-space: nowrap;
+}
+.share-sample {
+  margin: 0 0 6px 60px;
+}
+.share-source-line > .share-source {
+  width: 52px;
+  flex: none;
+}
+.cols-share-months {
+  --cols: 104px minmax(0, 1fr) 150px;
+}
+.cols-share-months .ops-tr {
+  align-items: start;
+  padding-inline: 8px;
+}
+.share-area.is-list {
+  padding: 16px 24px 28px;
+}
+.share-miss {
+  max-width: 980px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+.share-miss-row {
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+  padding: 5px 0;
+  border-bottom: 1px solid var(--line2);
+}
+.share-miss-row > .share-source {
+  width: 52px;
+  flex: none;
+}
+.share-miss-row > .share-file {
+  flex: 1;
+  color: var(--text);
+}

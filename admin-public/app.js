@@ -2,6 +2,7 @@ import { classes, confirmDialog, html, icon, patch, searchSelect, themeSwitch, w
 import { ApiError, get, post } from './api.js';
 import { GRANTABLE_ROLES, ROLE_LABELS, ROLE_RANK, TROPHY_TITLES, capital, grantChoices, params, periodLabel, rub, tierLabel } from './format.js';
 import { COLLAGE_LIMIT, buildCover, toJpeg } from './cover.js';
+import { SHARING_SHELL, loadSharing, mountSharing, sharing, snapshotStatus, studioDrawer, toggledSources } from './sharing.js';
 import {
   applicationDrawer,
   applicationsView,
@@ -37,6 +38,7 @@ const SECTIONS = [
     items: [
       { key: 'months', label: 'Месяцы и чаты', icon: 'calendar', count: (counts) => counts.months, attn: true },
       { key: 'releases', label: 'Релизы', icon: 'package' },
+      { key: 'sharing', label: 'Шеринг', icon: 'grid-3x3' },
     ],
   },
   { title: 'Совет', items: [{ key: 'journal', label: 'Журнал', icon: 'history' }] },
@@ -216,7 +218,7 @@ function renderHeader(tab) {
     header,
     html`<h1>${item.label}</h1>
       <div class="spacer"></div>
-      ${updated ? html`<div class="ops-last">${icon('clock')}обновлено в ${updated}</div>` : ''}
+      ${tab === 'sharing' ? snapshotStatus() : updated ? html`<div class="ops-last">${icon('clock')}обновлено в ${updated}</div>` : ''}
       <button class="ops-btn ghost icon" data-action="refresh" title="Обновить" aria-label="Обновить">${icon('refresh-cw')}</button>`,
   );
   const waiting = state.counts.applications + state.counts.sbp;
@@ -246,7 +248,39 @@ function bodyMarkup(tab, data) {
   return '';
 }
 
+/**
+ * Шеринг живёт мимо общего кэша: снимок весит мегабайты и меняется раз в неделю,
+ * перезапрашивать его каждые полминуты вместе с остальным незачем.
+ */
+function renderSharing() {
+  renderedBodyKey = null;
+  if (sharing.status === 'idle') {
+    loadSharing()
+      .catch(() => showLogin())
+      .finally(() => {
+        state.loadedAt = new Date();
+        render();
+      });
+  }
+  if (sharing.status === 'missing') {
+    patch(body, html`<div class="ops-empty">${icon('grid-3x3')}Снимка шеринга ещё нет: его кладёт пайплайн после обновления каталога</div>`);
+    return null;
+  }
+  if (sharing.status === 'error') {
+    patch(body, errorBlock(sharing.error));
+    return null;
+  }
+  if (!sharing.data) {
+    patch(body, skeleton);
+    return null;
+  }
+  patch(body, SHARING_SHELL);
+  mountSharing({ selected: params().get('id'), month: params().get('month') });
+  return sharing.data;
+}
+
 function renderBody(tab) {
+  if (tab === 'sharing') return renderSharing();
   const path = listPath(tab);
   const data = read(path);
   const failure = failures.get(path);
@@ -268,6 +302,10 @@ function drawerMarkup(tab, id, listData) {
   if (tab === 'months') {
     const month = listData?.items.find((entry) => entry.period === id);
     return month ? { wide: false, markup: monthDrawer(month, listData.titles) } : null;
+  }
+  if (tab === 'sharing') {
+    const markup = studioDrawer({ name: id, month: params().get('month'), releases: read('/api/releases')?.items });
+    return markup ? { wide: true, markup } : null;
   }
   const path = drawerPath(tab, id);
   if (!path) return null;
@@ -336,6 +374,7 @@ function renderDrawer(tab, listData) {
   drawer.dataset.shownId = id;
   const drawerBody = drawer.querySelector('.ops-drawer-body');
   if (drawerBody) drawerBody.scrollTop = scrolled;
+  if (tab === 'sharing') drawer.querySelector('.ops-tr.is-selected')?.scrollIntoView({ block: 'center' });
   mountSelects(tab, id);
 }
 
@@ -434,6 +473,10 @@ const openItem = (tab) => cache.get(drawerPath(tab, params().get('id')));
 async function runAction(button) {
   const action = button.dataset.action;
   if (action === 'retry' || action === 'refresh') {
+    if (currentTab() === 'sharing') {
+      sharing.status = sharing.data ? 'ready' : 'idle';
+      await whileBusy(button, () => loadSharing({ force: true }).catch(() => showLogin()));
+    }
     forget();
     await refreshCounts();
     render();
@@ -600,8 +643,14 @@ document.addEventListener('click', async (event) => {
     return;
   }
   const filterButton = target.closest('[data-filter]');
-  if (filterButton) return navigate({ [filterButton.dataset.filter]: filterButton.dataset.value, id: null, sub: null }, { replace: true });
-  if (target.closest('[data-close]')) return navigate({ id: null, sub: null });
+  if (filterButton) return navigate({ [filterButton.dataset.filter]: filterButton.dataset.value, id: null, sub: null, month: null }, { replace: true });
+  if (target.closest('[data-close]')) return navigate({ id: null, sub: null, month: null });
+  const shareOpen = target.closest('[data-share-open]');
+  if (shareOpen) return navigate({ id: shareOpen.dataset.shareOpen, month: shareOpen.dataset.shareMonth ?? null });
+  const shareSource = target.closest('[data-share-source]');
+  if (shareSource) return navigate({ src: toggledSources(shareSource.dataset.shareSource) }, { replace: true });
+  const shareToggle = target.closest('[data-share-toggle]');
+  if (shareToggle) return navigate({ [shareToggle.dataset.shareToggle]: shareToggle.getAttribute('aria-pressed') === 'true' ? null : '1' }, { replace: true });
   const subButton = target.closest('[data-sub]');
   if (subButton) return navigate({ sub: subButton.dataset.sub }, { replace: true });
   const tierButton = target.closest('[data-grant-tier]');
@@ -635,6 +684,15 @@ document.addEventListener('input', (event) => {
     state.grant.scrollAmount = event.target.value;
     return;
   }
+  const shareParam = { 'share-search': 'q', 'share-miss-search': 'mq' }[event.target.id];
+  if (shareParam) {
+    const next = params();
+    if (event.target.value) next.set(shareParam, event.target.value);
+    else next.delete(shareParam);
+    history.replaceState(null, '', `?${next}`);
+    mountSharing({ selected: next.get('id'), month: next.get('month') });
+    return;
+  }
   if (event.target.id !== 'member-search') return;
   const next = params();
   if (event.target.value) next.set('q', event.target.value);
@@ -652,7 +710,7 @@ document.addEventListener('keydown', (event) => {
   if (event.key !== 'Escape' || drawer.hidden || event.defaultPrevented) return;
   if (document.querySelector('dialog[open], .ops-pop:not([hidden])')) return;
   event.preventDefault();
-  navigate({ id: null, sub: null });
+  navigate({ id: null, sub: null, month: null });
 });
 
 window.addEventListener('popstate', () => render());

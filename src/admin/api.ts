@@ -47,6 +47,7 @@ import {
   type RequestContext,
 } from './http';
 import { readReleaseMedia, replaceCoverWithUpload, retryPostCover } from './release-cover';
+import { readSharingSnapshot } from './sharing';
 import { chatTitles } from './titles';
 
 interface Viewer {
@@ -358,6 +359,16 @@ export function buildRoutes(): Record<string, Handler> {
     'POST /api/release/cover/post': guarded(async (ctx, viewer) => {
       const body = parse(z.object({ id: z.number().int().positive() }), ctx.body);
       return { body: await retryPostCover({ actorId: viewer.userId, releaseId: body.id }) };
+    }),
+
+    'GET /api/sharing': guarded(async () => {
+      const snapshot = await readSharingSnapshot();
+      if (!snapshot) throw new HttpError(404, 'no_snapshot', 'Снимка шеринга ещё нет');
+      return {
+        binary: snapshot,
+        contentType: 'application/json; charset=utf-8',
+        encoding: 'gzip' as const,
+      };
     }),
 
     'GET /api/journal': guarded(async (ctx) => {
