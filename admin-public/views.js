@@ -704,6 +704,7 @@ export const JOURNAL_KINDS = [
   ['scrolls', 'Свитки'],
   ['trophies', 'Трофеи'],
   ['releases', 'Релизы'],
+  ['sharing', 'Шеринг'],
   ['access', 'Входы'],
 ];
 
@@ -725,6 +726,8 @@ export function journalAction(entry) {
     'trophy.grant': 'Выдал трофей',
     'release.cover': 'Заменил обложку релиза',
     'release.cover_post': 'Заменил обложку в посте',
+    'sharing.mark': 'Пометил доложить',
+    'sharing.unmark': 'Снял пометку «доложить»',
     'access.login': 'Вошёл в админку',
   };
   return labels[entry.action] ?? entry.action;
@@ -756,6 +759,9 @@ export function journalDetail(entry) {
       return `${detail.kind === 'rare' ? 'редкий' : 'простой'} +${detail.amount}, стало ${detail.balance}`;
     case 'trophy.grant':
       return TROPHY_TITLES[detail.key] ?? detail.key;
+    case 'sharing.mark':
+    case 'sharing.unmark':
+      return `${detail.studio} · ${month(detail.period, detail.tier)}`;
     case 'release.cover':
     case 'release.cover_post':
       return `${capital(periodLabel(detail.period))}${{ collage: ' · коллаж из кадров', frame: ' · кадр релиза' }[detail.source] ?? ''}${{ failed: ' · пост остался прежним', none: ' · поста в канале нет' }[detail.post] ?? ''}`;

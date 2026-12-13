@@ -594,7 +594,24 @@ label.ops-btn {
   flex: none;
 }
 .cols-share-months {
-  --cols: 104px minmax(0, 1fr) 150px;
+  --cols: 104px minmax(0, 1fr) 200px;
+}
+.share-state {
+  display: grid;
+  gap: 6px;
+}
+.share-marks {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px;
+}
+.share-marks > .t3 {
+  flex-basis: 100%;
+  font-size: var(--fs-xs);
+}
+.share-cell.is-marked {
+  box-shadow: inset 0 0 0 2px var(--text);
 }
 .cols-share-months .ops-tr {
   align-items: start;

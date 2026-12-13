@@ -48,6 +48,7 @@ import {
 } from './http';
 import { readReleaseMedia, replaceCoverWithUpload, retryPostCover } from './release-cover';
 import { readSharingSnapshot } from './sharing';
+import { listSharingMarks, setSharingMark } from './sharing-marks';
 import { chatTitles } from './titles';
 
 interface Viewer {
@@ -90,6 +91,7 @@ const AUDIT_KINDS = [
   'scrolls',
   'trophies',
   'releases',
+  'sharing',
   'access',
 ] as const;
 
@@ -369,6 +371,21 @@ export function buildRoutes(): Record<string, Handler> {
         contentType: 'application/json; charset=utf-8',
         encoding: 'gzip' as const,
       };
+    }),
+
+    'GET /api/sharing/marks': guarded(async () => ({ body: { items: await listSharingMarks() } })),
+
+    'POST /api/sharing/mark': guarded(async (ctx, viewer) => {
+      const body = parse(
+        z.object({
+          studio: z.string().trim().min(1).max(200),
+          period: z.string().regex(/^\d{4}_(0[1-9]|1[0-2])$/),
+          tier: z.enum(['regular', 'plus']),
+          on: z.boolean(),
+        }),
+        ctx.body,
+      );
+      return { body: { items: await setSharingMark({ actorId: viewer.userId, ...body }) } };
     }),
 
     'GET /api/journal': guarded(async (ctx) => {

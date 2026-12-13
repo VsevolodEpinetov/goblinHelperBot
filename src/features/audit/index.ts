@@ -17,6 +17,7 @@ export type AuditKind =
   | 'scrolls'
   | 'trophies'
   | 'releases'
+  | 'sharing'
   | 'access';
 
 export type AuditTargetType = 'member' | 'month' | 'council' | 'release';

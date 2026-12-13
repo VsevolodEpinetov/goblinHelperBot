@@ -2,7 +2,7 @@ import { classes, confirmDialog, html, icon, patch, searchSelect, themeSwitch, w
 import { ApiError, get, post } from './api.js';
 import { GRANTABLE_ROLES, ROLE_LABELS, ROLE_RANK, TROPHY_TITLES, capital, grantChoices, params, periodLabel, rub, tierLabel } from './format.js';
 import { COLLAGE_LIMIT, buildCover, toJpeg } from './cover.js';
-import { SHARING_SHELL, loadSharing, mountSharing, sharing, snapshotStatus, studioDrawer, toggledSources } from './sharing.js';
+import { SHARING_SHELL, applyMarks, loadSharing, mountSharing, sharing, snapshotStatus, studioDrawer, toggledSources } from './sharing.js';
 import {
   applicationDrawer,
   applicationsView,
@@ -470,6 +470,26 @@ async function mutate(control, path, payload, doneText) {
 const openMember = () => cache.get(drawerPath('members', params().get('id')));
 const openItem = (tab) => cache.get(drawerPath(tab, params().get('id')));
 
+/** Поставить или снять пометку «доложить» у месяца открытой студии. */
+async function toggleShareMark(button) {
+  const on = button.getAttribute('aria-pressed') !== 'true';
+  const tier = button.dataset.shareMark;
+  const period = button.dataset.sharePeriod;
+  const where = tier === 'plus' ? 'в расширенный' : 'в обычный';
+  await whileBusy(button, async () => {
+    try {
+      const reply = await post('/api/sharing/mark', { studio: params().get('id'), period, tier, on });
+      applyMarks(reply.items);
+      toast(on ? `Помечено: доложить ${where}, ${periodLabel(period)}` : 'Пометка снята');
+    } catch (error) {
+      if (error.status === 401) return showLogin();
+      if (error.status === 409) applyMarks((await get('/api/sharing/marks')).items);
+      toast(error.message, 'danger');
+    }
+  });
+  render();
+}
+
 async function runAction(button) {
   const action = button.dataset.action;
   if (action === 'retry' || action === 'refresh') {
@@ -647,6 +667,8 @@ document.addEventListener('click', async (event) => {
   if (target.closest('[data-close]')) return navigate({ id: null, sub: null, month: null });
   const shareOpen = target.closest('[data-share-open]');
   if (shareOpen) return navigate({ id: shareOpen.dataset.shareOpen, month: shareOpen.dataset.shareMonth ?? null });
+  const shareMark = target.closest('[data-share-mark]');
+  if (shareMark) return toggleShareMark(shareMark);
   const shareSource = target.closest('[data-share-source]');
   if (shareSource) return navigate({ src: toggledSources(shareSource.dataset.shareSource) }, { replace: true });
   const shareToggle = target.closest('[data-share-toggle]');

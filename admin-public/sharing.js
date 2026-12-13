@@ -38,15 +38,42 @@ const LAIR_FILTERS = [
   ['missing', 'Нет в логове'],
   ['wanted', 'Ждём'],
   ['have', 'В логове'],
+  ['marked', 'Помечено'],
 ];
 const LAIR_TESTS = {
   all: (cell) => cell.count > 0 || Boolean(cell.lair),
   missing: (cell) => cell.count > 0 && !isUploaded(cell.lair),
   wanted: (cell) => isWanted(cell.lair),
   have: (cell) => isUploaded(cell.lair),
+  marked: (cell) => Boolean(cell.marks),
 };
 
-export const sharing = { status: 'idle', data: null, error: null };
+const TIERS = ['regular', 'plus'];
+const TIER_LABELS = { regular: 'в обычный', plus: 'в расширенный' };
+/** Статусы пометки ведёт агент пайплайна; снять её можно, пока он не взял релиз в работу. */
+const MARK_STATUS = {
+  queued: { label: 'в очереди', tone: '', icon: 'flag' },
+  building: { label: 'собирается', tone: '', icon: 'clock' },
+  review: { label: 'на превью', tone: '', icon: 'image' },
+  shipped: { label: 'залит', tone: 'ok', icon: 'circle-check' },
+  failed: { label: 'не вышло', tone: 'warn', icon: 'circle-alert' },
+};
+const isPending = (mark) => mark && mark.status !== 'shipped';
+
+export const sharing = { status: 'idle', data: null, error: null, marks: new Map(), marksVersion: 0 };
+
+const markKey = (studio, period) => `${studio}|${period}`;
+
+/** Принять свежий список пометок: и после загрузки, и после каждого переключения. */
+export function applyMarks(items) {
+  const marks = new Map();
+  for (const mark of items) {
+    const key = markKey(mark.studio, mark.period);
+    marks.set(key, { ...marks.get(key), [mark.tier]: mark });
+  }
+  sharing.marks = marks;
+  sharing.marksVersion += 1;
+}
 
 const escape = (text) => String(text).replace(/[&<>"']/g, (char) => `&#${char.charCodeAt(0)};`);
 const plural = (count, forms) => {
@@ -93,7 +120,9 @@ export async function loadSharing({ force = false } = {}) {
   if (sharing.status === 'loading' || (sharing.status === 'ready' && !force)) return;
   sharing.status = sharing.data ? 'ready' : 'loading';
   try {
-    sharing.data = prepare(await get('/api/sharing'));
+    const [snapshot, marks] = await Promise.all([get('/api/sharing'), get('/api/sharing/marks')]);
+    sharing.data = prepare(snapshot);
+    applyMarks(marks.items);
     sharing.status = 'ready';
     sharing.error = null;
     grid.signature = null;
@@ -135,7 +164,7 @@ function visibleRows(data, filter) {
     const cells = [];
     for (const cell of studio.cells) {
       const count = filter.sources.reduce((sum, source) => sum + (cell.sources[source] ? 1 : 0), 0);
-      const shown = { ...cell, count };
+      const shown = { ...cell, count, marks: sharing.marks.get(markKey(studio.name, cell.period)) ?? null };
       if (test(shown)) cells.push(shown);
     }
     if (cells.length) rows.push({ studio, cells });
@@ -161,7 +190,8 @@ export function snapshotStatus() {
 const LEGEND = html`<span class="share-legend">источников
   <span class="share-ramp"><i class="share-cell level-1"></i><i class="share-cell level-2"></i><i class="share-cell level-3"></i><i class="share-cell level-4"></i></span>1–4
   <i class="share-cell level-2">${icon('check')}</i>в логове
-  <i class="share-cell level-2">${icon('clock')}</i>ждём</span>`;
+  <i class="share-cell level-2">${icon('clock')}</i>ждём
+  <i class="share-cell level-2 is-marked">${icon('flag')}</i>доложить</span>`;
 
 function segment({ name, value, options, label }) {
   return html`<div class="ops-seg" role="group" aria-label="${label}">
@@ -202,6 +232,7 @@ function cellLabel(studio, cell) {
   const parts = [];
   if (cell.count) parts.push(`${cell.count} ${plural(cell.count, ['источник', 'источника', 'источников'])}`);
   if (cell.lair) parts.push(LAIR_STATUS[cell.lair.status].label);
+  for (const tier of TIERS) if (cell.marks?.[tier]) parts.push(`доложить ${TIER_LABELS[tier]}: ${MARK_STATUS[cell.marks[tier].status].label}`);
   return `${studio.name}, ${periodLabel(cell.period)}: ${parts.join(', ')}`;
 }
 
@@ -212,9 +243,10 @@ function rowMarkup({ row, index, selected, month }) {
   let markup = `<div class="share-row${isSelected ? ' is-selected' : ''}" style="top:${HEAD_HEIGHT + index * ROW_HEIGHT}px">`;
   markup += `<button type="button" class="share-name" data-share-open="${name}" title="${name}"><span class="num">${index + 1}</span>${name}</button>`;
   for (const cell of cells) {
-    const mark = isUploaded(cell.lair) ? 'check' : isWanted(cell.lair) ? 'clock' : null;
+    const flagged = TIERS.some((tier) => isPending(cell.marks?.[tier]));
+    const mark = flagged ? 'flag' : isUploaded(cell.lair) ? 'check' : isWanted(cell.lair) ? 'clock' : null;
     const picked = isSelected && cell.period === month ? ' is-picked' : '';
-    markup += `<button type="button" class="share-cell level-${Math.min(4, cell.count)}${picked}" style="left:${NAME_WIDTH + cell.column * CELL_WIDTH + 2}px"`;
+    markup += `<button type="button" class="share-cell level-${Math.min(4, cell.count)}${flagged ? ' is-marked' : ''}${picked}" style="left:${NAME_WIDTH + cell.column * CELL_WIDTH + 2}px"`;
     markup += ` data-share-open="${name}" data-share-month="${cell.period}" aria-label="${escape(cellLabel(studio, cell))}">${mark ? icon(mark) : ''}</button>`;
   }
   return `${markup}</div>`;
@@ -232,7 +264,7 @@ function headMarkup(months) {
 
 // --- окно строк -----------------------------------------------------------------
 
-const grid = { area: null, rows: [], signature: null, window: null, selected: null, month: null, frame: 0, width: 0 };
+const grid = { area: null, rows: [], signature: null, marksVersion: 0, window: null, selected: null, month: null, frame: 0, width: 0, right: 0 };
 
 function paintWindow() {
   const { area, rows } = grid;
@@ -241,7 +273,7 @@ function paintWindow() {
   if (!layer) return;
   const first = Math.max(0, Math.floor((area.scrollTop - HEAD_HEIGHT) / ROW_HEIGHT) - OVERSCAN);
   const last = Math.min(rows.length, Math.ceil((area.scrollTop + area.clientHeight) / ROW_HEIGHT) + OVERSCAN);
-  const key = `${first}:${last}:${grid.signature}:${grid.selected}:${grid.month}`;
+  const key = `${first}:${last}:${grid.signature}:${grid.marksVersion}:${grid.selected}:${grid.month}`;
   if (grid.window === key) return;
   grid.window = key;
   let markup = '';
@@ -259,18 +291,27 @@ function schedulePaint() {
 const resizeWatch = new ResizeObserver(() => {
   const { area } = grid;
   if (area?.isConnected) {
-    if (grid.width) area.scrollLeft += grid.width - area.clientWidth;
+    // От запомненного края, а не сдвигом на разницу: у правого упора браузер уже подвинул прокрутку сам.
+    if (grid.width && grid.width !== area.clientWidth) area.scrollLeft = grid.right - area.clientWidth;
     grid.width = area.clientWidth;
+    grid.right = area.scrollLeft + area.clientWidth;
   }
   schedulePaint();
 });
 
+/** Ширина уже другая, а наблюдатель ещё не отработал — край пока прежний, не затираем его. */
+function rememberEdge(area) {
+  if (area.clientWidth === grid.width) grid.right = area.scrollLeft + area.clientWidth;
+}
+
 function mountGrid({ area, data, filter }) {
   const signature = JSON.stringify([data.builtAt, filter.search, filter.sources, filter.lair, filter.skipSingles, filter.sort]);
   const fresh = grid.area !== area || !area.querySelector('.share-canvas');
-  if (!fresh && grid.signature === signature) return paintWindow();
+  const sameRows = grid.signature === signature;
+  if (!fresh && sameRows && grid.marksVersion === sharing.marksVersion) return paintWindow();
   grid.rows = visibleRows(data, filter);
   grid.signature = signature;
+  grid.marksVersion = sharing.marksVersion;
   grid.window = null;
   const width = NAME_WIDTH + data.months.length * CELL_WIDTH;
   const height = HEAD_HEIGHT + grid.rows.length * ROW_HEIGHT;
@@ -282,11 +323,14 @@ function mountGrid({ area, data, filter }) {
     const january = data.months.findIndex((period) => period.endsWith('_01'));
     area.innerHTML = `<div class="share-canvas" style="width:${width}px;--january:${Math.max(0, january) * CELL_WIDTH}px;--year:${12 * CELL_WIDTH}px">${headMarkup(data.months)}<div class="share-lines"></div><div class="share-rows"></div></div>
       <div class="ops-empty share-none" hidden>${icon('search-x')}Под такой отбор ничего не подходит</div>`;
-    area.addEventListener('scroll', () => { hideTip(); schedulePaint(); }, { passive: true });
+    area.addEventListener('scroll', () => { hideTip(); schedulePaint(); rememberEdge(area); }, { passive: true });
     resizeWatch.observe(area);
     // Свежие месяцы справа — с них и начинаем: ради них сюда и заходят.
     area.scrollLeft = area.scrollWidth;
-  } else {
+    // Край запоминаем сразу: карточка из адреса сужает матрицу раньше первого замера наблюдателя.
+    grid.width = area.clientWidth;
+    grid.right = area.scrollLeft + area.clientWidth;
+  } else if (!sameRows) {
     area.scrollTop = 0;
   }
   area.querySelector('.share-canvas').style.height = `${height}px`;
@@ -357,12 +401,14 @@ function showTip(button, event) {
   const active = new Set(filters().sources);
   const sources = SOURCES.filter((source) => cell.sources[source] && active.has(source));
   const sample = sources.map((source) => cell.sources[source].sample).find(Boolean);
+  const marks = sharing.marks.get(markKey(studio.name, cell.period));
   tip.innerHTML = String(html`<div class="strong">${studio.name}</div>
     <div class="t3">${capital(periodLabel(cell.period))}</div>
     ${sources.length
       ? html`<dl>${sources.map((source) => html`<dt>${SOURCE_LABELS[source]}</dt><dd>${filesLabel(cell.sources[source].files)}</dd><dd class="num">${sizeLabel(cell.sources[source].bytes)}</dd>`)}</dl>`
       : ''}
     ${cell.lair ? html`<div class="${classes('ops-status', LAIR_STATUS[cell.lair.status].tone)}">${icon(LAIR_STATUS[cell.lair.status].icon)}${capital(LAIR_STATUS[cell.lair.status].label)}</div>` : ''}
+    ${TIERS.filter((tier) => marks?.[tier]).map((tier) => html`<div class="${classes('ops-status', MARK_STATUS[marks[tier].status].tone)}">${icon(MARK_STATUS[marks[tier].status].icon)}Доложить ${TIER_LABELS[tier]}: ${MARK_STATUS[marks[tier].status].label}</div>`)}
     ${sample ? html`<div class="share-file">${sample}</div>` : ''}`);
   tip.hidden = false;
   const left = Math.min(event.clientX + 14, innerWidth - tip.offsetWidth - 10);
@@ -380,10 +426,30 @@ document.addEventListener('mousemove', (event) => {
 // --- карточка студии -------------------------------------------------------------
 
 function lairCell({ cell, releaseId }) {
-  if (!cell.lair) return html`<span class="t3">—</span>`;
+  if (!cell.lair) return html`<span class="t3">в логове нет</span>`;
   const status = LAIR_STATUS[cell.lair.status];
   return html`<div class="ops-cell"><span class="${classes('ops-status', status.tone)}">${icon(status.icon)}${status.label}</span>
     ${releaseId ? html`<a href="?tab=releases&id=${releaseId}" data-tab-link>открыть релиз</a>` : ''}</div>`;
+}
+
+/**
+ * Куда доложить релиз. Пока агент не взял пометку, это переключатель; дальше — статус,
+ * который ведёт агент: метка кнопкой не притворяется.
+ */
+function markCell({ studio, cell }) {
+  if (!Object.keys(cell.sources).length) return '';
+  const marks = sharing.marks.get(markKey(studio.name, cell.period));
+  return html`<div class="share-marks"><span class="t3">Доложить</span>
+    ${TIERS.map((tier) => {
+      const mark = marks?.[tier];
+      if (mark && mark.status !== 'queued' && mark.status !== 'failed') {
+        const status = MARK_STATUS[mark.status];
+        return html`<span class="${classes('ops-status', status.tone)}">${icon(status.icon)}${capital(TIER_LABELS[tier])}: ${status.label}</span>`;
+      }
+      return html`<button type="button" class="ops-chip" data-share-mark="${tier}" data-share-period="${cell.period}" aria-pressed="${String(mark?.status === 'queued')}">${capital(TIER_LABELS[tier])}</button>
+        ${mark?.status === 'failed' ? html`<span class="ops-status warn">${icon('circle-alert')}${mark.note ?? 'не вышло'}</span>` : ''}`;
+    })}
+  </div>`;
 }
 
 /**
@@ -426,7 +492,10 @@ export function studioDrawer({ name, month, releases }) {
                   )
                 : html`<span class="t3">в источниках нет</span>`}
             </div>
-            ${lairCell({ cell, releaseId: cell.lair ? releaseIds.get(`${cell.period}|${cell.lair.name.toLowerCase()}`) : null })}
+            <div class="ops-cell share-state">
+              ${lairCell({ cell, releaseId: cell.lair ? releaseIds.get(`${cell.period}|${cell.lair.name.toLowerCase()}`) : null })}
+              ${markCell({ studio, cell })}
+            </div>
           </div>`;
         })}
       </div>
