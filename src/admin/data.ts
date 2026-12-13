@@ -406,7 +406,7 @@ export async function listMonths(): Promise<MonthInfo[]> {
     db('months').select('period', 'type', 'chat_id', 'counter_joined', 'counter_paid'),
     db('releases')
       .orderBy('published_at', 'asc')
-      .select('period', 'studio', 'chat_id', 'message_id'),
+      .select('period', 'studio', 'chat_id', 'message_id', 'plus_chat_id', 'plus_message_id'),
   ]);
   const periods = new Set<string>([now, periodShift(now, 1), periodShift(now, 2)]);
   for (const row of rows) periods.add(row.period as string);
@@ -433,12 +433,10 @@ export async function listMonths(): Promise<MonthInfo[]> {
         plus: tierOf('plus'),
         releases: releases
           .filter((release: { period: string }) => release.period === period)
-          .map(
-            (release: { studio: string; chat_id: string | null; message_id: string | null }) => ({
-              studio: release.studio,
-              url: groupMessageUrl(release.chat_id, release.message_id),
-            }),
-          ),
+          .map((release: { studio: string } & ReleasePostColumns) => ({
+            studio: release.studio,
+            url: releasePost(release)?.url ?? null,
+          })),
       };
     });
 }
@@ -454,6 +452,9 @@ export interface ReleaseItem {
   cover: string | null;
   models: number;
   publishedAt: string;
+  /** Младший уровень месяца, которому релиз доступен. */
+  tier: Tier;
+  /** Пост, в котором меняется обложка: обычный канал, а без него — расширенная группа. */
   postUrl: string | null;
   /** В Логове обложка уже заменена, а в посте канала осталась прежняя. */
   postStale: boolean;
@@ -465,7 +466,25 @@ export interface ReleaseCard extends ReleaseItem {
   previews: Array<{ name: string; image: string }>;
 }
 
-interface ReleaseDbRow {
+export interface ReleasePostColumns {
+  chat_id: string | null;
+  message_id: string | null;
+  plus_chat_id: string | null;
+  plus_message_id: string | null;
+}
+
+/** Пост релиза для совета: обычный канал, а если релиз лежит только в расширенной — её пост. */
+export function releasePost(
+  row: ReleasePostColumns,
+): { chatId: string; messageId: string; url: string | null } | null {
+  const [chatId, messageId] = row.message_id
+    ? [row.chat_id, row.message_id]
+    : [row.plus_chat_id, row.plus_message_id];
+  if (!chatId || !messageId) return null;
+  return { chatId, messageId, url: groupMessageUrl(chatId, messageId) };
+}
+
+interface ReleaseDbRow extends ReleasePostColumns {
   id: number;
   period: string;
   studio: string;
@@ -473,8 +492,7 @@ interface ReleaseDbRow {
   cover: string | null;
   models: number | string;
   published_at: Date;
-  chat_id: string | null;
-  message_id: string | null;
+  tier: Tier;
   cover_post_stale: boolean;
 }
 
@@ -486,7 +504,8 @@ const releaseItem = (row: ReleaseDbRow): ReleaseItem => ({
   cover: row.cover,
   models: Number(row.models),
   publishedAt: new Date(row.published_at).toISOString(),
-  postUrl: groupMessageUrl(row.chat_id, row.message_id),
+  tier: row.tier,
+  postUrl: releasePost(row)?.url ?? null,
   postStale: Boolean(row.cover_post_stale),
 });
 

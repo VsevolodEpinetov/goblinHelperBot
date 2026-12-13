@@ -244,9 +244,7 @@ export function buildRoutes(botToken: string): Record<string, Handler> {
           sbpAvailable: goblin.achievements.includes('sbp_payment'),
           // Что внутри месяца видно и до покупки: это и есть витрина. Ссылка на пост —
           // только купившему: остальных канал всё равно не пустит.
-          releases: (await readMonthReleases(month.period)).map((release) =>
-            month.owned.length > 0 ? release : { ...release, url: null },
-          ),
+          releases: await readMonthReleases({ period: month.period, owned: month.owned }),
         },
       };
     },

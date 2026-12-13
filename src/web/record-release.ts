@@ -16,8 +16,15 @@ import { db } from '../db/client';
  * запись из уже вычищенного стейджинга не должна стереть то, что лежит в базе.
  *
  *   ... record-release.js --missing   релизы без ссылки на пост (JSON в stdout)
- *   ... record-release.js --link      [{ period, studio, chatId, messageId }] из stdin:
+ *   ... record-release.js --link      [{ period, studio, chatId, messageId, tier? }] из stdin:
  *                                     проставить пост, больше ничего не трогая
+ *   ... record-release.js --index     [{ period, studio, pack, cover, publishedAt, regular, plus }]
+ *                                     из stdin: указатель по истории каналов. Новые релизы
+ *                                     добавляет, у записанных дополняет только пустое
+ *
+ * Уровень (`tier`) говорит, куда ушёл пост: в обычный канал или в расширенную группу.
+ * Релиз, записанный только из расширенной, виден в Логове как релиз расширенного уровня;
+ * запись того же релиза из обычного канала делает его общим.
  */
 
 const MEDIA_NAME = /^[0-9a-f]{16}\.webp$/;
@@ -28,6 +35,7 @@ export const ReleaseInput = z.object({
   pack: z.string().max(255).nullable().default(null),
   cover: z.string().regex(MEDIA_NAME).nullable().default(null),
   models: z.number().int().min(0),
+  tier: z.enum(['regular', 'plus']).default('regular'),
   chatId: z.string().nullable().default(null),
   messageId: z.string().nullable().default(null),
   publishedAt: z.string().datetime().optional(),
@@ -48,16 +56,18 @@ export async function recordRelease(input: ReleaseInputT): Promise<number> {
       pack: input.pack,
       cover: input.cover,
       models: input.models,
-      chat_id: input.chatId,
-      message_id: input.messageId,
+      ...(input.tier === 'plus'
+        ? { plus_chat_id: input.chatId, plus_message_id: input.messageId }
+        : { chat_id: input.chatId, message_id: input.messageId }),
       updated_at: trx.fn.now(),
       ...(input.publishedAt ? { published_at: input.publishedAt } : {}),
     };
     const [row] = await trx('releases')
-      .insert({ period: input.period, studio: input.studio, ...fields })
+      .insert({ period: input.period, studio: input.studio, tier: input.tier, ...fields })
       .onConflict(['period', 'studio'])
       .merge({
         ...fields,
+        tier: trx.raw("case when excluded.tier = 'regular' then 'regular' else releases.tier end"),
         cover: trx.raw(
           'case when releases.cover_manual then releases.cover else excluded.cover end',
         ),
@@ -95,6 +105,7 @@ export const ReleaseLink = z.object({
   studio: z.string().min(1).max(255),
   chatId: z.string().regex(/^-100\d+$/),
   messageId: z.string().regex(/^\d+$/),
+  tier: z.enum(['regular', 'plus']).default('regular'),
 });
 
 export async function linkReleases(links: Array<z.infer<typeof ReleaseLink>>): Promise<number> {
@@ -102,13 +113,96 @@ export async function linkReleases(links: Array<z.infer<typeof ReleaseLink>>): P
   for (const link of links) {
     updated += await db('releases')
       .where({ period: link.period, studio: link.studio })
-      .update({ chat_id: link.chatId, message_id: link.messageId, updated_at: db.fn.now() });
+      .update({
+        ...(link.tier === 'plus'
+          ? { plus_chat_id: link.chatId, plus_message_id: link.messageId }
+          : { chat_id: link.chatId, message_id: link.messageId }),
+        updated_at: db.fn.now(),
+      });
   }
   return updated;
 }
 
+const Post = z.object({
+  chatId: z.string().regex(/^-100\d+$/),
+  messageId: z.string().regex(/^\d+$/),
+});
+
+export const IndexEntry = z
+  .object({
+    period: z.string().regex(/^\d{4}_\d{2}$/),
+    studio: z.string().min(1).max(255),
+    pack: z.string().max(255).nullable().default(null),
+    cover: z.string().regex(MEDIA_NAME).nullable().default(null),
+    publishedAt: z.string().datetime(),
+    regular: Post.nullable().default(null),
+    plus: Post.nullable().default(null),
+  })
+  .refine((entry) => entry.regular !== null || entry.plus !== null, 'release without a post');
+
+interface IndexedRow {
+  id: number;
+  tier: string;
+  pack: string | null;
+  cover: string | null;
+  chat_id: string | null;
+  message_id: string | null;
+  plus_chat_id: string | null;
+  plus_message_id: string | null;
+}
+
+/**
+ * Указатель по истории каналов. Записанное пайплайном главнее: у существующего
+ * релиза заполняется только пустое, превью и счёт моделей не трогаются.
+ */
+export async function indexReleases(
+  entries: Array<z.infer<typeof IndexEntry>>,
+): Promise<{ added: number; updated: number }> {
+  let added = 0;
+  let updated = 0;
+  await db.transaction(async (trx) => {
+    for (const entry of entries) {
+      const key = { period: entry.period, studio: entry.studio };
+      const existing: IndexedRow | undefined = await trx('releases').where(key).first();
+      if (!existing) {
+        await trx('releases').insert({
+          ...key,
+          tier: entry.regular ? 'regular' : 'plus',
+          pack: entry.pack,
+          cover: entry.cover,
+          models: 0,
+          chat_id: entry.regular?.chatId ?? null,
+          message_id: entry.regular?.messageId ?? null,
+          plus_chat_id: entry.plus?.chatId ?? null,
+          plus_message_id: entry.plus?.messageId ?? null,
+          published_at: entry.publishedAt,
+        });
+        added += 1;
+        continue;
+      }
+      const regularKnown = existing.message_id !== null;
+      const plusKnown = existing.plus_message_id !== null;
+      await trx('releases')
+        .where('id', existing.id)
+        .update({
+          tier: existing.tier === 'regular' || entry.regular ? 'regular' : 'plus',
+          pack: existing.pack ?? entry.pack,
+          cover: existing.cover ?? entry.cover,
+          chat_id: regularKnown ? existing.chat_id : (entry.regular?.chatId ?? null),
+          message_id: regularKnown ? existing.message_id : (entry.regular?.messageId ?? null),
+          plus_chat_id: plusKnown ? existing.plus_chat_id : (entry.plus?.chatId ?? null),
+          plus_message_id: plusKnown ? existing.plus_message_id : (entry.plus?.messageId ?? null),
+          updated_at: trx.fn.now(),
+        });
+      updated += 1;
+    }
+  });
+  return { added, updated };
+}
+
 export async function releasesWithoutPost(): Promise<Array<{ period: string; studio: string }>> {
   return db('releases')
+    .where('tier', 'regular')
     .whereNull('message_id')
     .orderBy(['period', 'studio'])
     .select('period', 'studio');
@@ -126,6 +220,10 @@ async function main(): Promise<string> {
   if (process.argv.includes('--link')) {
     const updated = await linkReleases(z.array(ReleaseLink).parse(JSON.parse(text)));
     return `linked ${updated}`;
+  }
+  if (process.argv.includes('--index')) {
+    const result = await indexReleases(z.array(IndexEntry).parse(JSON.parse(text)));
+    return `indexed: added ${result.added}, updated ${result.updated}`;
   }
   const releaseId = await recordRelease(ReleaseInput.parse(JSON.parse(text)));
   return `release ${releaseId} recorded`;

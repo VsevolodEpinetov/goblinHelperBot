@@ -10,6 +10,7 @@ import { logger } from '../core/observability';
 import { db } from '../db/client';
 import { recordAudit } from '../features/audit';
 
+import { releasePost, type ReleasePostColumns } from './data';
 import { HttpError } from './http';
 
 /**
@@ -64,19 +65,26 @@ export interface CoverResult {
   reason: string | null;
 }
 
-interface ReleaseRow {
+interface ReleaseRow extends ReleasePostColumns {
   id: number;
   period: string;
   studio: string;
   cover: string | null;
-  chat_id: string | null;
-  message_id: string | null;
 }
 
 async function findRelease(releaseId: number): Promise<ReleaseRow> {
   const row: ReleaseRow | undefined = await db('releases')
     .where('id', releaseId)
-    .first('id', 'period', 'studio', 'cover', 'chat_id', 'message_id');
+    .first(
+      'id',
+      'period',
+      'studio',
+      'cover',
+      'chat_id',
+      'message_id',
+      'plus_chat_id',
+      'plus_message_id',
+    );
   if (!row) throw new HttpError(404, 'not_found', 'Релиз не найден');
   return row;
 }
@@ -158,15 +166,16 @@ async function replacePostPhoto(input: {
   actorId: number;
 }): Promise<CoverResult> {
   const { release } = input;
-  if (!release.chat_id || !release.message_id) return { post: 'none', reason: null };
-  const messageId = Number(release.message_id);
+  const target = releasePost(release);
+  if (!target) return { post: 'none', reason: null };
+  const messageId = Number(target.messageId);
   try {
     const post = await readPostCaption({
-      chatId: release.chat_id,
+      chatId: target.chatId,
       messageId,
       actorId: input.actorId,
     });
-    await bot.telegram.editMessageMedia(release.chat_id, messageId, undefined, {
+    await bot.telegram.editMessageMedia(target.chatId, messageId, undefined, {
       type: 'photo',
       media: { source: input.image, filename: input.filename },
       caption: post.caption,

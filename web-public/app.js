@@ -311,44 +311,73 @@
   }
 
   var PREVIEWS_SHOWN = 8;
+  // С этого числа студий список уже не окинуть взглядом: появляется поиск.
+  var SEARCH_FROM = 12;
+
+  // Поиск по студии и паку: в месяце бывает под две сотни релизов.
+  function releaseSearch(cards) {
+    var empty = el('div', { class: 'hint', text: 'Такой студии в этом месяце нет.', hidden: '' });
+    var input = el('input', {
+      class: 'seek', type: 'search', placeholder: 'Найти студию', 'aria-label': 'Найти студию',
+      autocomplete: 'off', enterkeyhint: 'search',
+      oninput: function () {
+        var query = input.value.trim().toLowerCase();
+        var shown = 0;
+        cards.forEach(function (card) {
+          var match = card.hay.indexOf(query) !== -1;
+          card.node.hidden = !match;
+          if (match) shown += 1;
+        });
+        empty.hidden = shown > 0;
+      },
+    });
+    return [input, empty];
+  }
 
   // Что лежит в месяце: студия, её обложка и превью моделей. Видно и до покупки —
   // это и есть витрина, ради которой месяц берут.
   function releasesPanel(releases) {
     if (releases.length === 0) return null;
     var models = releases.reduce(function (sum, release) { return sum + release.models; }, 0);
+    var cards = releases.map(function (release) {
+      return { hay: (release.studio + ' ' + (release.pack || '')).toLowerCase(), node: releaseCard(release) };
+    });
     return el('div', { class: 'stack' }, [
       el('div', { class: 'tape' }),
       el('div', { class: 'panel__head', style: 'padding:0 2px' }, [
         el('b', { text: 'Что внутри' }),
         el('span', { text: tally(releases.length, models) }),
       ]),
-    ].concat(releases.map(function (release) {
-      var extra = release.previews.length - PREVIEWS_SHOWN;
-      return el('div', { class: 'panel cut' }, [
-        el('div', { class: 'panel__in' }, [
-          el('div', { class: 'release__head' }, [
-            release.cover ? el('img', { class: 'release__cover', src: release.cover, alt: '', loading: 'lazy' }) : null,
-            el('div', { class: 'release__title' }, [
-              el('div', { class: 'row__name', text: release.studio }),
-              el('div', { class: 'row__sub', text: [release.pack, release.models > 0 ? count(release.models, MODELS) : null].filter(Boolean).join(' · ') }),
-            ]),
-            release.url
-              ? el('button', { class: 'btn btn--ghost btn--sm release__open', text: 'В канале', onclick: function () { if (tg) tg.openTelegramLink(release.url); else window.open(release.url, '_blank'); } })
-              : null,
+    ].concat(releases.length >= SEARCH_FROM ? releaseSearch(cards) : [])
+      .concat(cards.map(function (card) { return card.node; })));
+  }
+
+  function releaseCard(release) {
+    var extra = release.previews.length - PREVIEWS_SHOWN;
+    return el('div', { class: 'panel cut' }, [
+      el('div', { class: 'panel__in' }, [
+        el('div', { class: 'release__head' }, [
+          release.cover ? el('img', { class: 'release__cover', src: release.cover, alt: '', loading: 'lazy' }) : null,
+          el('div', { class: 'release__title' }, [
+            el('div', { class: 'row__name', text: release.studio }),
+            el('div', { class: 'row__sub', text: [release.pack, release.models > 0 ? count(release.models, MODELS) : null].filter(Boolean).join(' · ') }),
+            release.tier === 'plus' ? el('div', { class: 'release__tier', text: 'только в расширенном' }) : null,
           ]),
-          release.previews.length
-            ? el('div', { class: 'previews' }, release.previews.slice(0, PREVIEWS_SHOWN).map(function (preview, index) {
-                var tile = el('div', { class: 'preview', title: preview.name }, [
-                  el('img', { src: preview.image, alt: preview.name, loading: 'lazy', draggable: 'false' }),
-                ]);
-                if (index === PREVIEWS_SHOWN - 1 && extra > 0) tile.appendChild(el('span', { class: 'preview__more', text: '+' + extra }));
-                return tile;
-              }))
+          release.url
+            ? el('button', { class: 'btn btn--ghost btn--sm release__open', text: release.tier === 'plus' ? 'В группе' : 'В канале', onclick: function () { if (tg) tg.openTelegramLink(release.url); else window.open(release.url, '_blank'); } })
             : null,
         ]),
-      ]);
-    })));
+        release.previews.length
+          ? el('div', { class: 'previews' }, release.previews.slice(0, PREVIEWS_SHOWN).map(function (preview, index) {
+              var tile = el('div', { class: 'preview', title: preview.name }, [
+                el('img', { src: preview.image, alt: preview.name, loading: 'lazy', draggable: 'false' }),
+              ]);
+              if (index === PREVIEWS_SHOWN - 1 && extra > 0) tile.appendChild(el('span', { class: 'preview__more', text: '+' + extra }));
+              return tile;
+            }))
+          : null,
+      ]),
+    ]);
   }
 
   // Покупка: сервер отдаёт ссылку-инвойс, телеграм открывает окно оплаты.

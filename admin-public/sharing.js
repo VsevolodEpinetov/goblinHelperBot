@@ -32,6 +32,9 @@ const LAIR_STATUS = {
 };
 const isUploaded = (lair) => lair?.status === 0 || lair?.status === 3;
 const isWanted = (lair) => lair?.status === 1 || lair?.status === 2;
+/** Расширенную группу таблица «БГ» не ведёт: что в ней лежит, снимок берёт из указателя релизов. */
+const PLUS_STATUS = { label: 'в расширенном', tone: 'ok', icon: 'plus' };
+const inLair = (cell) => isUploaded(cell.lair) || Boolean(cell.plus);
 
 const LAIR_FILTERS = [
   ['all', 'Всё'],
@@ -41,10 +44,10 @@ const LAIR_FILTERS = [
   ['marked', 'Помечено'],
 ];
 const LAIR_TESTS = {
-  all: (cell) => cell.count > 0 || Boolean(cell.lair),
-  missing: (cell) => cell.count > 0 && !isUploaded(cell.lair),
+  all: (cell) => cell.count > 0 || Boolean(cell.lair) || Boolean(cell.plus),
+  missing: (cell) => cell.count > 0 && !inLair(cell),
   wanted: (cell) => isWanted(cell.lair),
-  have: (cell) => isUploaded(cell.lair),
+  have: inLair,
   marked: (cell) => Boolean(cell.marks),
 };
 
@@ -94,7 +97,7 @@ function sizeLabel(bytes) {
 function prepare(snapshot) {
   const monthIndex = new Map(snapshot.months.map((period, index) => [period, index]));
   const studios = snapshot.studios.map((studio) => {
-    const periods = [...new Set([...Object.keys(studio.cells), ...Object.keys(studio.lair ?? {})])].sort();
+    const periods = [...new Set([...Object.keys(studio.cells), ...Object.keys(studio.lair ?? {}), ...Object.keys(studio.plus ?? {})])].sort();
     return {
       name: studio.name,
       variants: studio.variants,
@@ -104,6 +107,7 @@ function prepare(snapshot) {
         column: monthIndex.get(period),
         sources: studio.cells[period] ?? {},
         lair: studio.lair?.[period] ?? null,
+        plus: studio.plus?.[period] ?? null,
       })),
     };
   });
@@ -232,6 +236,7 @@ function cellLabel(studio, cell) {
   const parts = [];
   if (cell.count) parts.push(`${cell.count} ${plural(cell.count, ['источник', 'источника', 'источников'])}`);
   if (cell.lair) parts.push(LAIR_STATUS[cell.lair.status].label);
+  if (cell.plus) parts.push(PLUS_STATUS.label);
   for (const tier of TIERS) if (cell.marks?.[tier]) parts.push(`доложить ${TIER_LABELS[tier]}: ${MARK_STATUS[cell.marks[tier].status].label}`);
   return `${studio.name}, ${periodLabel(cell.period)}: ${parts.join(', ')}`;
 }
@@ -244,7 +249,7 @@ function rowMarkup({ row, index, selected, month }) {
   markup += `<button type="button" class="share-name" data-share-open="${name}" title="${name}"><span class="num">${index + 1}</span>${name}</button>`;
   for (const cell of cells) {
     const flagged = TIERS.some((tier) => isPending(cell.marks?.[tier]));
-    const mark = flagged ? 'flag' : isUploaded(cell.lair) ? 'check' : isWanted(cell.lair) ? 'clock' : null;
+    const mark = flagged ? 'flag' : isUploaded(cell.lair) ? 'check' : cell.plus ? PLUS_STATUS.icon : isWanted(cell.lair) ? 'clock' : null;
     const picked = isSelected && cell.period === month ? ' is-picked' : '';
     markup += `<button type="button" class="share-cell level-${Math.min(4, cell.count)}${flagged ? ' is-marked' : ''}${picked}" style="left:${NAME_WIDTH + cell.column * CELL_WIDTH + 2}px"`;
     markup += ` data-share-open="${name}" data-share-month="${cell.period}" aria-label="${escape(cellLabel(studio, cell))}">${mark ? icon(mark) : ''}</button>`;
@@ -408,6 +413,7 @@ function showTip(button, event) {
       ? html`<dl>${sources.map((source) => html`<dt>${SOURCE_LABELS[source]}</dt><dd>${filesLabel(cell.sources[source].files)}</dd><dd class="num">${sizeLabel(cell.sources[source].bytes)}</dd>`)}</dl>`
       : ''}
     ${cell.lair ? html`<div class="${classes('ops-status', LAIR_STATUS[cell.lair.status].tone)}">${icon(LAIR_STATUS[cell.lair.status].icon)}${capital(LAIR_STATUS[cell.lair.status].label)}</div>` : ''}
+    ${cell.plus ? html`<div class="${classes('ops-status', PLUS_STATUS.tone)}">${icon(PLUS_STATUS.icon)}${capital(PLUS_STATUS.label)}</div>` : ''}
     ${TIERS.filter((tier) => marks?.[tier]).map((tier) => html`<div class="${classes('ops-status', MARK_STATUS[marks[tier].status].tone)}">${icon(MARK_STATUS[marks[tier].status].icon)}Доложить ${TIER_LABELS[tier]}: ${MARK_STATUS[marks[tier].status].label}</div>`)}
     ${sample ? html`<div class="share-file">${sample}</div>` : ''}`);
   tip.hidden = false;
@@ -426,10 +432,12 @@ document.addEventListener('mousemove', (event) => {
 // --- карточка студии -------------------------------------------------------------
 
 function lairCell({ cell, releaseId }) {
-  if (!cell.lair) return html`<span class="t3">в логове нет</span>`;
-  const status = LAIR_STATUS[cell.lair.status];
-  return html`<div class="ops-cell"><span class="${classes('ops-status', status.tone)}">${icon(status.icon)}${status.label}</span>
-    ${releaseId ? html`<a href="?tab=releases&id=${releaseId}" data-tab-link>открыть релиз</a>` : ''}</div>`;
+  if (!cell.lair && !cell.plus) return html`<span class="t3">в логове нет</span>`;
+  const status = cell.lair ? LAIR_STATUS[cell.lair.status] : null;
+  return html`<div class="ops-cell">
+    ${status ? html`<div class="${classes('ops-status', status.tone)}">${icon(status.icon)}${status.label}</div>` : ''}
+    ${cell.plus ? html`<div class="${classes('ops-status', PLUS_STATUS.tone)}">${icon(PLUS_STATUS.icon)}${PLUS_STATUS.label}</div>` : ''}
+    ${releaseId ? html`<div><a href="?tab=releases&id=${releaseId}" data-tab-link>открыть релиз</a></div>` : ''}</div>`;
 }
 
 /**
@@ -460,7 +468,7 @@ export function studioDrawer({ name, month, releases }) {
   const studio = sharing.data?.byName.get(name);
   if (!studio) return null;
   const inSharing = studio.cells.filter((cell) => Object.keys(cell.sources).length).length;
-  const uploaded = studio.cells.filter((cell) => isUploaded(cell.lair)).length;
+  const uploaded = studio.cells.filter(inLair).length;
   const releaseIds = new Map((releases ?? []).map((release) => [`${release.period}|${release.studio.toLowerCase()}`, release.id]));
   const shown = studio.variants.slice(0, VARIANTS_SHOWN);
   return html`<div class="ops-drawer-head">
@@ -493,7 +501,7 @@ export function studioDrawer({ name, month, releases }) {
                 : html`<span class="t3">в источниках нет</span>`}
             </div>
             <div class="ops-cell share-state">
-              ${lairCell({ cell, releaseId: cell.lair ? releaseIds.get(`${cell.period}|${cell.lair.name.toLowerCase()}`) : null })}
+              ${lairCell({ cell, releaseId: [cell.lair?.name, cell.plus?.name].filter(Boolean).map((known) => releaseIds.get(`${cell.period}|${known.toLowerCase()}`)).find(Boolean) ?? null })}
               ${markCell({ studio, cell })}
             </div>
           </div>`;

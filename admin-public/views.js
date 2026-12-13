@@ -604,7 +604,7 @@ export function releasesView(data) {
               : html`<span>${release.postStale
                     ? html`<span class="ops-status warn">${icon('circle-alert')}прежняя обложка</span>`
                     : release.postUrl
-                      ? html`<span class="t3">есть</span>`
+                      ? html`<span class="t3">${release.tier === 'plus' ? 'в расширенном' : 'есть'}</span>`
                       : html`<span class="t3">нет</span>`}</span>
                   <span class="num right">${release.models}</span>
                   <span class="num right t3">${clock(release.publishedAt)}</span>`}
@@ -645,7 +645,8 @@ export function releaseDrawer(release, pending) {
         <div class="ops-meta">
           <span>${capital(periodLabel(release.period))}</span>
           ${release.pack ? html`<span>${release.pack}</span>` : ''}
-          ${release.postUrl ? html`<a href="${release.postUrl}" target="_blank" rel="noopener">пост в канале</a>` : html`<span>поста в канале нет</span>`}
+          ${release.tier === 'plus' ? html`<span>только в расширенном</span>` : ''}
+          ${release.postUrl ? html`<a href="${release.postUrl}" target="_blank" rel="noopener">${release.tier === 'plus' ? 'пост в расширенной группе' : 'пост в канале'}</a>` : html`<span>поста в канале нет</span>`}
         </div>
       </div>
       ${closeButton}

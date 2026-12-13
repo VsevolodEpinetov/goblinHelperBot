@@ -338,15 +338,39 @@ export interface ReleaseCard {
   cover: string | null;
   models: number;
   publishedAt: string;
-  /** Пост релиза в канале месяца; откроется только у того, кто в канале. */
+  /** Младший уровень месяца, которому релиз доступен: `plus` лежит только в расширенном. */
+  tier: Tier;
+  /** Пост релиза в канале месяца — только тому, у кого этот канал есть. */
   url: string | null;
   previews: Array<{ name: string; image: string }>;
 }
 
 const mediaUrl = (name: string | null): string | null => (name ? `/media/${name}` : null);
 
+/**
+ * Пост, который гоблин сможет открыть. Расширенный уровень даёт оба канала, поэтому
+ * общий релиз открывается в обычном канале, а релиз расширенного — в его группе.
+ */
+export function releaseUrl(row: ReleasePosts, owned: Tier[]): string | null {
+  if (owned.length === 0) return null;
+  const regular = groupMessageUrl(row.chat_id, row.message_id);
+  if (regular) return regular;
+  return owned.includes('plus') ? groupMessageUrl(row.plus_chat_id, row.plus_message_id) : null;
+}
+
+interface ReleasePosts {
+  chat_id: string | null;
+  message_id: string | null;
+  plus_chat_id: string | null;
+  plus_message_id: string | null;
+}
+
 /** Все релизы месяца с превью моделей — для экрана месяца. */
-export async function readMonthReleases(period: string): Promise<ReleaseCard[]> {
+export async function readMonthReleases(input: {
+  period: string;
+  owned: Tier[];
+}): Promise<ReleaseCard[]> {
+  const { period, owned } = input;
   const releases = await db('releases').where('period', period).orderBy('published_at', 'asc');
   if (releases.length === 0) return [];
   const previews = await db('release_previews')
@@ -361,7 +385,8 @@ export async function readMonthReleases(period: string): Promise<ReleaseCard[]> 
     cover: mediaUrl(row.cover),
     models: Number(row.models),
     publishedAt: new Date(row.published_at).toISOString(),
-    url: groupMessageUrl(row.chat_id, row.message_id),
+    tier: row.tier,
+    url: releaseUrl(row, owned),
     previews: previews
       .filter((preview: PreviewRow) => preview.release_id === row.id)
       .map((preview: PreviewRow) => ({
@@ -371,14 +396,13 @@ export async function readMonthReleases(period: string): Promise<ReleaseCard[]> 
   }));
 }
 
-interface ReleaseRow {
+interface ReleaseRow extends ReleasePosts {
   id: number;
   studio: string;
   pack: string | null;
   cover: string | null;
   models: number | string;
-  chat_id: string | null;
-  message_id: string | null;
+  tier: Tier;
   published_at: Date | string;
 }
 
