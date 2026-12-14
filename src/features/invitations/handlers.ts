@@ -5,6 +5,11 @@ import { logger, metrics } from '../../core/observability';
 import { db } from '../../db/client';
 import { getRolesForUser } from '../../db/repos/user-roles';
 import { hasAllArchiveAccess, isStaff } from '../../shared/user-status';
+import {
+  findCollectionByChatId,
+  hasCollectionAccess,
+  markCollectionJoined,
+} from '../collections/access';
 import { homeButton } from '../onboarding/menus';
 
 import { findLatestForUser, markUsed, type GroupType } from './repo';
@@ -126,6 +131,33 @@ export function registerInvitationHandlers(bot: Telegraf): void {
       } catch (err) {
         logger.error({ err, userId }, 'main-group join: approve failed');
       }
+      return;
+    }
+
+    const collection = await findCollectionByChatId(chatId);
+    if (collection) {
+      const roles = await getRolesForUser(db, userId);
+      const allowed =
+        isStaff(roles) || (await hasCollectionAccess(db, { userId, collectionId: collection.id }));
+      if (allowed) {
+        try {
+          await ctx.approveChatJoinRequest(userId);
+          await markCollectionJoined({ userId, collectionId: collection.id });
+          metrics.incr('invitations.collection_join_approved');
+          logger.info({ userId, collectionId: collection.id }, 'collection join approved');
+        } catch (err) {
+          logger.error({ err, userId, chatId }, 'collection join: approve failed');
+        }
+        return;
+      }
+      // Заявки по ссылкам архивариусов разбирают они сами: отклоняем только пришедших по ключу бота.
+      if (req.invite_link?.creator.id !== ctx.botInfo.id) return;
+      metrics.incr('invitations.collection_join_denied');
+      await declineAndNotify(
+        ctx,
+        userId,
+        '🌑 В эту коллекцию не пустил: доступа за тобой не числится, а ключ чужой. Свой берётся в логове, во вкладке «Коллекции».',
+      );
       return;
     }
 

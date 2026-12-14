@@ -150,6 +150,36 @@ function fillCell({ collection, month }) {
     ${fill?.status === 'failed' ? html`<span class="ops-status danger">${icon('circle-alert')}${fill.note ?? 'не вышло'}</span>` : ''}`;
 }
 
+const GUEST_SOURCE = { stars: 'купил за звёзды', council: 'впустил совет' };
+
+/** Найденные люди под полем «впустить»: строка — кнопка, по нажатию человек получает право войти. */
+export function guestHits(hits, query) {
+  if (query.trim().length < 2) return '';
+  if (!hits.length) return html`<div class="ops-hint">Никого не нашлось. Человек должен хоть раз зайти к боту.</div>`;
+  return html`<div class="guest-hits">${hits.map(
+    (person) => html`<button type="button" class="ops-btn sm" data-guest-add="${person.userId}">${icon('plus')}${person.name}${person.username ? html` <span class="muted">@${person.username}</span>` : ''}</button>`,
+  )}</div>`;
+}
+
+function guestsBlock(collection) {
+  const guests = collection.guests;
+  return html`<h3 class="section-title">Кому открыт вход${guests.length ? html` · ${guests.length}` : ''}</h3>
+    <label class="ops-input ops-search">${icon('search')}<input id="collection-guest-search" type="search" placeholder="Впустить: имя, @юзернейм или id" autocomplete="off" /></label>
+    <div id="collection-guest-hits"></div>
+    ${guests.length
+      ? html`<div class="ops-table cols-collection-guests">
+          ${guests.map(
+            (guest) => html`<div class="ops-tr">
+              <div class="ops-td"><div class="strong ops-ellipsis">${guest.name}</div>${guest.username ? html`<div class="muted">@${guest.username}</div>` : ''}</div>
+              <div class="ops-td muted">${GUEST_SOURCE[guest.source]}</div>
+              <div class="ops-td">${guest.joined ? html`<span class="ops-status ok">${icon('circle-check')}в канале</span>` : html`<span class="ops-status">${icon('hourglass')}ещё не вошёл</span>`}</div>
+              <div class="ops-td"><button type="button" class="ops-btn ghost icon" data-guest-remove="${guest.userId}" title="Забрать право войти" aria-label="Забрать право войти у ${guest.name}">${icon('x')}</button></div>
+            </div>`,
+          )}
+        </div>`
+      : html`<div class="ops-hint">Пока никого. Те, кто уже состоит в канале, входят и без записи здесь.</div>`}`;
+}
+
 function monthsBlock(collection) {
   if (!collection.months.length) return html`<div class="ops-empty">${icon('calendar')}Ни в канале, ни в логове релизов этой студии не найдено</div>`;
   const missing = collection.months.filter((month) => month.lair && !month.packs.length);
@@ -219,7 +249,18 @@ export function collectionDrawer(collection) {
           : ''}
         <dt>Мини-апка</dt>
         <dd><button type="button" class="ops-chip" data-collection-toggle="listed" aria-pressed="${String(collection.listed)}">Показывать в каталоге</button></dd>
+        ${collection.hasChannel
+          ? html`<dt><label for="collection-price">Цена доступа</label></dt>
+              <dd><label class="ops-input collection-number"><input id="collection-price" type="number" inputmode="numeric" min="1" max="100000" step="1" value="${collection.priceStars ?? ''}" placeholder="не продаётся" autocomplete="off" /><span class="ops-hint">звёзд</span></label>
+                <div class="ops-hint">${collection.priceStars
+                  ? 'Купивший получает ключ в канал от бота. Бот должен быть в канале админом с правом приглашать, иначе мини-апка место не продаст.'
+                  : 'Пока цены нет, в коллекцию входят только те, кого впустил совет.'}</div></dd>
+              <dt><label for="collection-seats">Потолок мест</label></dt>
+              <dd><label class="ops-input collection-number"><input id="collection-seats" type="number" inputmode="numeric" min="1" max="200000" step="1" value="${collection.seatLimit ?? ''}" placeholder="без потолка" autocomplete="off" /><span class="ops-hint">человек</span></label>
+                <div class="ops-hint">Считаются все участники канала и те, кто получил доступ, но ещё не вошёл. Мест нет — продажа встаёт сама.</div></dd>`
+          : ''}
       </dl>
+      ${collection.hasChannel ? guestsBlock(collection) : ''}
       ${buildBlock(collection)}
       ${monthsBlock(collection)}
     </div>`;

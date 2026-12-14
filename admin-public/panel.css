@@ -652,6 +652,21 @@ label.ops-btn {
   align-items: start;
   padding-inline: 8px;
 }
+.cols-collection-guests {
+  --cols: minmax(0, 1fr) 130px 120px 36px;
+}
+.cols-collection-guests .ops-tr {
+  padding-inline: 8px;
+}
+.guest-hits {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 6px;
+}
+.collection-number {
+  width: 200px;
+}
 .collection-create {
   flex: none;
   flex-wrap: nowrap;

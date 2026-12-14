@@ -28,7 +28,9 @@ import {
   listCollections,
   readCollection,
   requestBuild,
+  findPeople,
   saveCollection,
+  setGuest,
   setFills,
 } from './collections';
 import {
@@ -420,10 +422,28 @@ export function buildRoutes(): Record<string, Handler> {
           aliases: z.array(z.string().max(200)).max(20).optional(),
           autoFill: z.boolean().optional(),
           listed: z.boolean().optional(),
+          priceStars: z.number().int().min(1).max(100000).nullable().optional(),
+          seatLimit: z.number().int().min(1).max(200000).nullable().optional(),
         }),
         ctx.body,
       );
       return { body: await saveCollection({ actorId: viewer.userId, ...body }) };
+    }),
+
+    'GET /api/collection/people': guarded(async (ctx) => ({
+      body: { items: await findPeople(ctx.url.searchParams.get('q') ?? '') },
+    })),
+
+    'POST /api/collection/guest': guarded(async (ctx, viewer) => {
+      const body = parse(
+        z.object({
+          id: z.number().int().positive(),
+          userId: z.number().int().positive(),
+          on: z.boolean(),
+        }),
+        ctx.body,
+      );
+      return { body: await setGuest({ actorId: viewer.userId, ...body }) };
     }),
 
     'POST /api/collection/build': guarded(async (ctx, viewer) => {

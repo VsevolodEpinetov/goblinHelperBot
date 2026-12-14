@@ -1,10 +1,18 @@
 import { Markup } from 'telegraf';
-import type { Context, Telegraf } from 'telegraf';
+import type { Context, Telegraf, Telegram } from 'telegraf';
 
 import { featureConfig } from '../../core/config';
 import { logger, metrics } from '../../core/observability';
 import { router } from '../../core/router';
 import { db } from '../../db/client';
+import {
+  countPendingSeats,
+  findSaleCollection,
+  hasCollectionAccess,
+  saleRefusal,
+  seatsLeft,
+} from '../collections/access';
+import { deliverCollectionKey } from '../collections/keys';
 import { getKickstarterFiles, hasUserPurchased } from '../kickstarters/repo';
 import { ksCallback } from '../kickstarters/schemas';
 import { homeButton } from '../onboarding/menus';
@@ -28,7 +36,10 @@ interface SuccessfulPayment {
 }
 
 /** Reason to reject the pre-checkout with, or null when the purchase is valid. */
-async function precheckoutRejectionReason(payload: PaymentPayloadT): Promise<string | null> {
+async function precheckoutRejectionReason(
+  payload: PaymentPayloadT,
+  telegram: Telegram,
+): Promise<string | null> {
   switch (payload.t) {
     case 'sub':
     case 'old': {
@@ -49,6 +60,32 @@ async function precheckoutRejectionReason(payload: PaymentPayloadT): Promise<str
         return 'Этот кикстартер у тебя уже есть — второй раз не продаем.';
       }
       return null;
+    }
+    case 'col': {
+      const collection = await findSaleCollection(db, payload.collectionId);
+      const owned = await hasCollectionAccess(db, {
+        userId: payload.userId,
+        collectionId: payload.collectionId,
+      });
+      // Потолок мест сверяем по живому числу участников: между счётом и оплатой могли зайти другие.
+      const left =
+        collection?.chatId && collection.seatLimit !== null
+          ? seatsLeft({
+              seatLimit: collection.seatLimit,
+              members: await telegram.getChatMembersCount(collection.chatId),
+              pending: await countPendingSeats(db, collection.id),
+            })
+          : null;
+      switch (saleRefusal({ collection, owned, left })) {
+        case 'already_owned':
+          return 'Доступ в эту коллекцию у тебя уже есть — второй раз не продаем.';
+        case 'sold_out':
+          return 'Места в этой коллекции кончились.';
+        case 'not_for_sale':
+          return 'Эта коллекция сейчас не продаётся.';
+        case null:
+          return null;
+      }
     }
   }
 }
@@ -81,7 +118,7 @@ export function registerPaymentHandlers(bot: Telegraf): void {
       return;
     }
     try {
-      const rejection = await precheckoutRejectionReason(payload);
+      const rejection = await precheckoutRejectionReason(payload, ctx.telegram);
       if (rejection) {
         logger.info({ payload }, 'pre_checkout_query: already owned, rejecting');
         metrics.incr('payments.precheckout_rejected');
@@ -167,6 +204,14 @@ async function applyPaymentResult(
       // pays and gets nothing.)
       if (payload && payload.t === 'ks') {
         await deliverKickstarterFiles(ctx, payload.kickstarterId);
+        break;
+      }
+      if (payload && payload.t === 'col') {
+        await deliverCollectionKey({
+          telegram: ctx.telegram,
+          userId: payload.userId,
+          collectionId: payload.collectionId,
+        });
         break;
       }
       const group = payload ? accessGroupForPayload(payload) : null;

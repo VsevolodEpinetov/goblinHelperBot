@@ -1,5 +1,6 @@
 import { db } from '../db/client';
 import { recordAudit } from '../features/audit';
+import { grantCollectionAccess } from '../features/collections/access';
 import { groupMessageUrl } from '../web/data';
 
 import { HttpError } from './http';
@@ -38,6 +39,19 @@ export interface CollectionItem {
   /** Сколько из них уже стоит в очереди. */
   queued: number;
   cover: string | null;
+  /** Цена доступа в звёздах; пусто — не продаётся. */
+  priceStars: number | null;
+  /** Потолок участников канала; пусто — без потолка. */
+  seatLimit: number | null;
+}
+
+export interface CollectionGuest {
+  userId: number;
+  name: string;
+  username: string | null;
+  source: 'stars' | 'council';
+  joined: boolean;
+  grantedAt: string;
 }
 
 export interface CollectionMonth {
@@ -58,6 +72,8 @@ export interface CollectionCard extends CollectionItem {
   /** Посты вне месяцев: Welcome Pack, награды. */
   loose: number;
   months: CollectionMonth[];
+  /** Кому открыт вход: купившие доступ и те, кого впустил совет. */
+  guests: CollectionGuest[];
 }
 
 interface CollectionRow {
@@ -78,6 +94,8 @@ interface CollectionRow {
   build_status: BuildStatus | null;
   build_note: string | null;
   scanned_at: Date | null;
+  price_stars: number | null;
+  seat_limit: number | null;
 }
 
 interface ItemRow {
@@ -177,6 +195,8 @@ function summarize(input: {
     missing: row.chat_id ? missing.length : 0,
     queued: missing.filter((period) => open.has(period)).length,
     cover: latest?.cover ?? null,
+    priceStars: row.price_stars,
+    seatLimit: row.seat_limit,
   };
 }
 
@@ -255,7 +275,115 @@ export async function readCollection(id: number): Promise<CollectionCard | null>
     scannedAt: row.scanned_at ? new Date(row.scanned_at).toISOString() : null,
     loose: items.filter((item) => !item.period).length,
     months,
+    guests: await readGuests(id),
   };
+}
+
+const personName = (user: {
+  first_name: string | null;
+  last_name: string | null;
+  username: string | null;
+  id: string | number;
+}): string =>
+  [user.first_name, user.last_name].filter(Boolean).join(' ') ||
+  (user.username ? `@${user.username}` : `id ${user.id}`);
+
+async function readGuests(collectionId: number): Promise<CollectionGuest[]> {
+  const rows: Array<{
+    user_id: string;
+    source: 'stars' | 'council';
+    joined_at: Date | null;
+    created_at: Date;
+    first_name: string | null;
+    last_name: string | null;
+    username: string | null;
+  }> = await db('collection_access as access')
+    .leftJoin('users', 'users.id', 'access.user_id')
+    .where('access.collection_id', collectionId)
+    .orderBy('access.created_at', 'desc')
+    .select(
+      'access.user_id',
+      'access.source',
+      'access.joined_at',
+      'access.created_at',
+      'users.first_name',
+      'users.last_name',
+      'users.username',
+    );
+  return rows.map((row) => ({
+    userId: Number(row.user_id),
+    name: personName({ ...row, id: row.user_id }),
+    username: row.username,
+    source: row.source,
+    joined: Boolean(row.joined_at),
+    grantedAt: new Date(row.created_at).toISOString(),
+  }));
+}
+
+export interface PersonHit {
+  userId: number;
+  name: string;
+  username: string | null;
+}
+
+/** Подсказка для «впустить человека»: ищем среди тех, кто хоть раз заходил к боту. */
+export async function findPeople(query: string): Promise<PersonHit[]> {
+  const needle = query.trim().replace(/^@/, '').toLowerCase();
+  if (needle.length < 2) return [];
+  const like = `%${needle.replace(/[%_]/g, '')}%`;
+  const rows: Array<{
+    id: string;
+    first_name: string | null;
+    last_name: string | null;
+    username: string | null;
+  }> = await db('users')
+    .whereRaw(
+      "lower(coalesce(username, '')) like ? or lower(concat_ws(' ', first_name, last_name)) like ? or id::text = ?",
+      [like, like, needle],
+    )
+    .orderBy('username')
+    .limit(8)
+    .select('id', 'first_name', 'last_name', 'username');
+  return rows.map((row) => ({
+    userId: Number(row.id),
+    name: personName(row),
+    username: row.username,
+  }));
+}
+
+/**
+ * Впустить человека в коллекцию или забрать право войти. Забирая право, из канала
+ * не выгоняем: это делает админ канала руками, бот чужих участников не трогает.
+ */
+export async function setGuest(input: {
+  actorId: number;
+  id: number;
+  userId: number;
+  on: boolean;
+}): Promise<CollectionCard> {
+  const row = await mustRead(input.id);
+  const user = await db('users').where('id', input.userId).first('id');
+  if (!user) throw new HttpError(404, 'no_user', 'Такого человека бот не знает');
+  if (input.on) {
+    await grantCollectionAccess(db, {
+      userId: input.userId,
+      collectionId: input.id,
+      source: 'council',
+      grantedBy: input.actorId,
+    });
+  } else {
+    await db('collection_access')
+      .where({ collection_id: input.id, user_id: input.userId })
+      .delete();
+  }
+  await recordAudit({
+    actorId: input.actorId,
+    kind: 'collections',
+    action: input.on ? 'collection.guest_add' : 'collection.guest_remove',
+    target: { type: 'collection', id: input.id },
+    detail: { studio: row.studio, userId: input.userId },
+  });
+  return (await readCollection(input.id)) as CollectionCard;
 }
 
 async function mustRead(id: number): Promise<CollectionRow> {
@@ -272,6 +400,8 @@ export interface SaveCollectionInput {
   aliases?: string[];
   autoFill?: boolean;
   listed?: boolean;
+  priceStars?: number | null;
+  seatLimit?: number | null;
 }
 
 export async function saveCollection(input: SaveCollectionInput): Promise<CollectionCard> {
@@ -285,6 +415,8 @@ export async function saveCollection(input: SaveCollectionInput): Promise<Collec
     ]);
   }
   if (input.listed !== undefined) patch.listed = input.listed;
+  if (input.priceStars !== undefined) patch.price_stars = input.priceStars;
+  if (input.seatLimit !== undefined) patch.seat_limit = input.seatLimit;
   if (input.autoFill !== undefined && input.autoFill !== row.auto_fill) {
     patch.auto_fill = input.autoFill;
     // Автопополнение касается только релизов, вышедших после включения: старые пробелы

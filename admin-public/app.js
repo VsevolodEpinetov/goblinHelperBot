@@ -3,7 +3,7 @@ import { ApiError, get, post } from './api.js';
 import { GRANTABLE_ROLES, ROLE_LABELS, ROLE_RANK, TROPHY_TITLES, capital, grantChoices, params, periodLabel, rub, tierLabel } from './format.js';
 import { COLLAGE_LIMIT, buildCover, toJpeg } from './cover.js';
 import { SHARING_SHELL, applyMarks, loadSharing, mountSharing, sharing, snapshotStatus, studioDrawer, toggledSources } from './sharing.js';
-import { collectionDrawer, collectionsTable, collectionsView } from './collections.js';
+import { collectionDrawer, collectionsTable, collectionsView, guestHits } from './collections.js';
 import {
   applicationDrawer,
   applicationsView,
@@ -479,6 +479,20 @@ async function mutate(control, path, payload, doneText) {
   else await run();
 }
 
+let guestQuery = 0;
+async function searchGuests(query) {
+  const turn = ++guestQuery;
+  const box = document.getElementById('collection-guest-hits');
+  if (query.trim().length < 2) return patch(box, '');
+  try {
+    const found = await get(`/api/collection/people?q=${encodeURIComponent(query)}`);
+    // Ответ на устаревший запрос не должен затирать свежий.
+    if (turn === guestQuery && document.getElementById('collection-guest-hits') === box) patch(box, guestHits(found.items, query));
+  } catch (error) {
+    if (error.status === 401) showLogin();
+  }
+}
+
 const saveCollection = (control, changes, doneText) => mutate(control, '/api/collection/save', { id: Number(params().get('id')), ...changes }, doneText);
 
 const openMember = () => cache.get(drawerPath('members', params().get('id')));
@@ -713,6 +727,16 @@ document.addEventListener('click', async (event) => {
   if (collectionStatus) return saveCollection(collectionStatus, { status: collectionStatus.dataset.collectionStatus }, 'Статус сохранён');
   const collectionToggle = target.closest('[data-collection-toggle]');
   if (collectionToggle) return saveCollection(collectionToggle, { [collectionToggle.dataset.collectionToggle]: collectionToggle.getAttribute('aria-pressed') !== 'true' }, 'Сохранено');
+  const guestAdd = target.closest('[data-guest-add]');
+  if (guestAdd) return mutate(guestAdd, '/api/collection/guest', { id: Number(params().get('id')), userId: Number(guestAdd.dataset.guestAdd), on: true }, 'Вход открыт: ключ человек возьмёт в мини-апке, во вкладке «Коллекции»');
+  const guestRemove = target.closest('[data-guest-remove]');
+  if (guestRemove) {
+    return confirmDialog({
+      text: 'Забрать право войти? Новый ключ человек взять не сможет. Если он уже в канале, из канала это его не уберёт: выгоняет админ канала.',
+      confirmLabel: 'Забрать',
+      cancelLabel: 'Отмена',
+    }).then((agreed) => agreed && mutate(guestRemove, '/api/collection/guest', { id: Number(params().get('id')), userId: Number(guestRemove.dataset.guestRemove), on: false }, 'Право войти забрано'));
+  }
   const collectionFill = target.closest('[data-collection-fill]');
   if (collectionFill) {
     const on = collectionFill.getAttribute('aria-pressed') !== 'true';
@@ -770,6 +794,7 @@ document.addEventListener('input', (event) => {
     if (data) patch(document.getElementById('collections-table'), collectionsTable(data));
     return;
   }
+  if (event.target.id === 'collection-guest-search') return searchGuests(event.target.value);
   if (event.target.id !== 'member-search') return;
   const next = params();
   if (event.target.value) next.set('q', event.target.value);
@@ -781,6 +806,14 @@ document.addEventListener('input', (event) => {
 
 document.addEventListener('change', (event) => {
   if (event.target.id === 'cover-file') pickCoverFile(event.target);
+  if (event.target.id === 'collection-price' || event.target.id === 'collection-seats') {
+    const field = event.target.id === 'collection-price' ? 'priceStars' : 'seatLimit';
+    const value = event.target.value.trim() === '' ? null : Number(event.target.value);
+    if (value !== null && (!Number.isInteger(value) || value < 1)) return toast('Нужно целое число больше нуля или пустое поле', 'danger');
+    saveCollection(null, { [field]: value }, field === 'priceStars'
+      ? (value ? `Цена сохранена: ${value} звёзд` : 'Продажа выключена')
+      : (value ? `Потолок сохранён: ${value}` : 'Потолок снят'));
+  }
   if (event.target.id === 'collection-archivist') saveCollection(null, { archivist: event.target.value.trim() || null }, 'Архивариус сохранён');
   if (event.target.id === 'collection-aliases') saveCollection(null, { aliases: event.target.value.split(',').map((name) => name.trim()).filter(Boolean) }, 'Имена сохранены: агент сверит их с логовом в ближайший час');
 });

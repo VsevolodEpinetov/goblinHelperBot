@@ -1,12 +1,22 @@
 import { logger } from '../core/observability';
 import { db } from '../db/client';
+import {
+  collectionKeyName,
+  countPendingSeats,
+  findSaleCollection,
+  hasCollectionAccess,
+  saleRefusal,
+  seatsLeft,
+  type SaleCollection,
+} from '../features/collections/access';
 
 import { groupMessageUrl, periodTitle } from './data';
+import { createInvoiceLink } from './invoice-link';
 
 /**
  * Коллекции студий в мини-апке: каталог видят все свои, а ссылки на посты получает
- * только тот, кто уже состоит в канале коллекции. Сама мини-апка в канал не пускает:
- * коллекции закрытые, доступ выдаёт совет.
+ * только тот, кто уже состоит в канале коллекции. Войти в канал можно ключом от бота:
+ * его получает тот, кто купил доступ за звёзды или кого впустил совет.
  */
 
 export interface CollectionTile {
@@ -16,7 +26,19 @@ export interface CollectionTile {
   releases: number;
   /** Годы первого и последнего релиза — подпись «2021–2026». */
   years: string | null;
+  /** Цена доступа в звёздах; пусто — коллекция не продаётся. */
+  price: number | null;
 }
+
+/**
+ * Что человек может сделать с коллекцией:
+ *   member  — уже в канале, ссылки открыты;
+ *   granted — право войти есть, осталось взять ключ;
+ *   buy     — доступ продаётся;
+ *   soldOut — продаётся, но места кончились;
+ *   closed  — войти можно только через совет.
+ */
+export type CollectionAccess = 'member' | 'granted' | 'buy' | 'soldOut' | 'closed';
 
 export interface CollectionEntry {
   /** «Август 2026»; пусто у вещей вне месяцев (Welcome Pack, награды). */
@@ -31,6 +53,10 @@ export interface CollectionShelf {
   id: number;
   studio: string;
   member: boolean;
+  access: CollectionAccess;
+  price: number | null;
+  /** Сколько мест осталось; пусто — потолка нет или коллекция не продаётся. */
+  seatsLeft: number | null;
   channelUrl: string | null;
   entries: CollectionEntry[];
 }
@@ -70,10 +96,12 @@ export function sortEntries<Row extends { period: string | null; message_id: num
 }
 
 export async function listCollectionTiles(): Promise<CollectionTile[]> {
-  const collections: Array<{ id: number; studio: string }> = await db('collections')
+  const collections: Array<{ id: number; studio: string; price_stars: number | null }> = await db(
+    'collections',
+  )
     .where('listed', true)
     .whereNotNull('chat_id')
-    .select('id', 'studio')
+    .select('id', 'studio', 'price_stars')
     .orderBy('studio');
   if (collections.length === 0) return [];
   const items: ItemRow[] = await db('collection_items')
@@ -96,6 +124,7 @@ export async function listCollectionTiles(): Promise<CollectionTile[]> {
         cover: mediaUrl(latest?.cover ?? null),
         releases: own.length,
         years: yearsLabel(own.map((item) => item.period)),
+        price: collection.price_stars,
       },
     ];
   });
@@ -142,33 +171,198 @@ async function isMember(input: {
   return member;
 }
 
+async function botCall<Result>(input: {
+  botToken: string;
+  method: string;
+  body: Record<string, unknown>;
+}): Promise<Result> {
+  const response = await fetch(`https://api.telegram.org/bot${input.botToken}/${input.method}`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify(input.body),
+  });
+  const reply = (await response.json()) as { ok: boolean; result?: Result; description?: string };
+  if (!reply.ok || reply.result === undefined) {
+    throw new Error(`${input.method}: ${reply.description ?? 'телеграм отказал'}`);
+  }
+  return reply.result;
+}
+
+const DOOR_TTL_MS = 10 * 60 * 1000;
+const doorCache = new Map<string, { open: boolean; at: number }>();
+
+/** Может ли бот выдавать ключи в этот канал: он там админ с правом приглашать. */
+async function doorOpen(input: { botToken: string; chatId: string }): Promise<boolean> {
+  const cached = doorCache.get(input.chatId);
+  if (cached && Date.now() - cached.at < DOOR_TTL_MS) return cached.open;
+  let open = false;
+  try {
+    const self = await botCall<{ status: string; can_invite_users?: boolean }>({
+      botToken: input.botToken,
+      method: 'getChatMember',
+      body: { chat_id: input.chatId, user_id: Number(input.botToken.split(':')[0]) },
+    });
+    open = self.status === 'administrator' && self.can_invite_users === true;
+  } catch (err) {
+    logger.warn({ err, chatId: input.chatId }, 'collections: права бота в канале не проверить');
+  }
+  doorCache.set(input.chatId, { open, at: Date.now() });
+  return open;
+}
+
+const COUNT_TTL_MS = 5 * 60 * 1000;
+const countCache = new Map<string, { members: number; at: number }>();
+
+async function memberCount(input: { botToken: string; chatId: string }): Promise<number> {
+  const cached = countCache.get(input.chatId);
+  if (cached && Date.now() - cached.at < COUNT_TTL_MS) return cached.members;
+  const members = await botCall<number>({
+    botToken: input.botToken,
+    method: 'getChatMemberCount',
+    body: { chat_id: input.chatId },
+  });
+  countCache.set(input.chatId, { members, at: Date.now() });
+  return members;
+}
+
+interface Standing {
+  collection: SaleCollection & { chatId: string };
+  member: boolean;
+  access: CollectionAccess;
+  seatsLeft: number | null;
+}
+
+/** Положение человека относительно коллекции: одна сверка для экрана, входа и покупки. */
+async function standingOf(input: {
+  id: number;
+  userId: number;
+  staff: boolean;
+  botToken: string;
+}): Promise<Standing | null> {
+  const found = await findSaleCollection(db, input.id);
+  if (!found?.chatId || !found.listed) return null;
+  const collection = { ...found, chatId: found.chatId };
+  const { botToken } = input;
+  const member = await isMember({ botToken, chatId: collection.chatId, userId: input.userId });
+  if (member) return { collection, member, access: 'member', seatsLeft: null };
+
+  const door = await doorOpen({ botToken, chatId: collection.chatId });
+  const owned =
+    input.staff ||
+    (await hasCollectionAccess(db, { userId: input.userId, collectionId: collection.id }));
+  // Без права бота приглашать ключ не выдать и место не продать, кем бы человек ни был.
+  if (!door) return { collection, member, access: 'closed', seatsLeft: null };
+  if (owned) return { collection, member, access: 'granted', seatsLeft: null };
+
+  let left: number | null = null;
+  if (collection.priceStars && collection.seatLimit !== null) {
+    try {
+      left = seatsLeft({
+        seatLimit: collection.seatLimit,
+        members: await memberCount({ botToken, chatId: collection.chatId }),
+        pending: await countPendingSeats(db, collection.id),
+      });
+    } catch (err) {
+      // Не знаем, сколько мест, — не продаём: лишний проданный доступ хуже несостоявшейся продажи.
+      logger.warn({ err, collectionId: collection.id }, 'collections: участников не посчитать');
+      left = 0;
+    }
+  }
+  const refusal = saleRefusal({ collection, owned, left });
+  const access: CollectionAccess =
+    refusal === null ? 'buy' : refusal === 'sold_out' ? 'soldOut' : 'closed';
+  return { collection, member, access, seatsLeft: left };
+}
+
 export async function readCollectionShelf(input: {
   id: number;
   userId: number;
+  staff: boolean;
   botToken: string;
 }): Promise<CollectionShelf | null> {
-  const collection: { id: number; studio: string; chat_id: string } | undefined = await db(
-    'collections',
-  )
-    .where({ id: input.id, listed: true })
-    .whereNotNull('chat_id')
-    .first('id', 'studio', 'chat_id');
-  if (!collection) return null;
-  const [items, member]: [ItemRow[], boolean] = await Promise.all([
-    db('collection_items').where('collection_id', collection.id),
-    isMember({ botToken: input.botToken, chatId: collection.chat_id, userId: input.userId }),
-  ]);
+  const standing = await standingOf(input);
+  if (!standing) return null;
+  const { collection, member } = standing;
+  const items: ItemRow[] = await db('collection_items').where('collection_id', collection.id);
+  const forSale = standing.access === 'buy' || standing.access === 'soldOut';
   return {
     id: collection.id,
     studio: collection.studio,
     member,
-    channelUrl: member ? groupMessageUrl(collection.chat_id, '1') : null,
+    access: standing.access,
+    price: forSale ? collection.priceStars : null,
+    seatsLeft: forSale ? standing.seatsLeft : null,
+    channelUrl: member ? groupMessageUrl(collection.chatId, '1') : null,
     entries: sortEntries(items).map((item) => ({
       month: item.period ? periodTitle(item.period) : null,
       year: item.period ? item.period.slice(0, 4) : null,
       pack: item.pack,
       cover: mediaUrl(item.cover),
-      url: member ? groupMessageUrl(collection.chat_id, String(item.message_id)) : null,
+      url: member ? groupMessageUrl(collection.chatId, String(item.message_id)) : null,
     })),
   };
+}
+
+export type DoorReply =
+  | { status: 'ok'; url: string }
+  | { status: 'no_collection' | 'no_access' | 'not_for_sale' | 'sold_out' | 'failed' };
+
+/** Ключ в канал: одноразовая ссылка-заявка, которую бот одобрит только этому человеку. */
+export async function enterCollection(input: {
+  id: number;
+  userId: number;
+  staff: boolean;
+  botToken: string;
+}): Promise<DoorReply> {
+  const standing = await standingOf(input);
+  if (!standing) return { status: 'no_collection' };
+  const { collection } = standing;
+  if (standing.access === 'member') {
+    const url = groupMessageUrl(collection.chatId, '1');
+    return url ? { status: 'ok', url } : { status: 'failed' };
+  }
+  if (standing.access !== 'granted') return { status: 'no_access' };
+  try {
+    const link = await botCall<{ invite_link: string }>({
+      botToken: input.botToken,
+      method: 'createChatInviteLink',
+      body: {
+        chat_id: collection.chatId,
+        name: collectionKeyName({ userId: input.userId, collectionId: collection.id }),
+        creates_join_request: true,
+      },
+    });
+    // Человек сейчас войдёт: следующий заход на экран должен спросить телеграм заново.
+    memberCache.delete(`${collection.chatId}|${input.userId}`);
+    return { status: 'ok', url: link.invite_link };
+  } catch (err) {
+    logger.error({ err, collectionId: collection.id }, 'collections: ключ не выдан');
+    return { status: 'failed' };
+  }
+}
+
+export async function buyCollection(input: {
+  id: number;
+  userId: number;
+  staff: boolean;
+  botToken: string;
+}): Promise<DoorReply> {
+  const standing = await standingOf(input);
+  if (!standing) return { status: 'no_collection' };
+  if (standing.access === 'soldOut') return { status: 'sold_out' };
+  const price = standing.collection.priceStars;
+  if (standing.access !== 'buy' || !price) return { status: 'not_for_sale' };
+  try {
+    const url = await createInvoiceLink({
+      botToken: input.botToken,
+      payload: { t: 'col', userId: input.userId, collectionId: standing.collection.id },
+      priceStars: price,
+      title: `Коллекция ${standing.collection.studio}`.slice(0, 32),
+      description: 'Канал со всеми релизами студии. Доступ навсегда.',
+    });
+    return { status: 'ok', url };
+  } catch (err) {
+    logger.error({ err, collectionId: standing.collection.id }, 'collections: счёт не выписан');
+    return { status: 'failed' };
+  }
 }

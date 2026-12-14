@@ -735,6 +735,8 @@ export function journalAction(entry) {
     'collection.build': 'Попросил собрать коллекцию',
     'collection.build_cancel': 'Снял просьбу о сборке',
     'collection.built': 'Собрал коллекцию',
+    'collection.guest_add': 'Открыл вход в коллекцию',
+    'collection.guest_remove': 'Забрал право войти в коллекцию',
     'collection.fill': 'Поставил месяцы в очередь',
     'collection.fill_cancel': 'Снял месяцы с очереди',
     'collection.filled': 'Доложил месяц в коллекцию',

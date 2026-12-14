@@ -1,6 +1,11 @@
 import { logger, metrics } from '../../core/observability';
 import { db, type DbConn } from '../../db/client';
 import {
+  findSaleCollection,
+  grantCollectionAccess,
+  hasCollectionAccess,
+} from '../collections/access';
+import {
   recordPurchase as recordKickstarterPurchase,
   hasUserPurchased as hasUserPurchasedKickstarter,
 } from '../kickstarters/repo';
@@ -51,6 +56,7 @@ export function accessGroupForPayload(
     case 'upgrade':
       return { period: payload.period, types: ['plus'] };
     case 'ks':
+    case 'col':
       return null;
   }
 }
@@ -357,6 +363,71 @@ export async function processKickstarterPayment(
   });
 }
 
+/** Доступ в коллекцию за звёзды: запись о праве войти; ключ от канала бот шлёт следом. */
+export async function processCollectionPayment(
+  payload: Extract<PaymentPayloadT, { t: 'col' }>,
+  amount: number,
+  currency: string,
+  chargeId: string,
+): Promise<ProcessResult> {
+  return db.transaction(async (trx) => {
+    const guard = await idempotencyShortCircuit(trx, chargeId);
+    if (guard.already) {
+      metrics.incr('payments.duplicate_blocked');
+      return { status: 'already_processed', paymentId: guard.paymentId };
+    }
+
+    const paymentId = await insertPending(trx, {
+      userId: payload.userId,
+      type: 'col',
+      subscriptionType: null,
+      period: null,
+      amount,
+      currency,
+      invoiceMessageId: null,
+      isUpgrade: false,
+      source: 'stars',
+    });
+
+    const collection = await findSaleCollection(trx, payload.collectionId);
+    const owned = await hasCollectionAccess(trx, {
+      userId: payload.userId,
+      collectionId: payload.collectionId,
+    });
+    if (!collection?.chatId || owned) {
+      logger.warn({ payload, chargeId }, 'collection Stars payment: nothing to grant — refunding');
+      await trx('payment_tracking').where('id', paymentId).update({ status: 'failed' });
+      metrics.incr('payments.collection_refund');
+      return {
+        status: 'refund_required',
+        paymentId,
+        refundUserId: payload.userId,
+        refundReason: owned ? 'доступ в эту коллекцию у тебя уже есть' : 'коллекции больше нет',
+      };
+    }
+
+    await grantCollectionAccess(trx, {
+      userId: payload.userId,
+      collectionId: payload.collectionId,
+      source: 'stars',
+      paymentId,
+    });
+    await markCompleted(trx, paymentId, chargeId);
+
+    const xpResult = await grantXpInTrx(trx, {
+      userId: payload.userId,
+      amount: XP_FOR_KICKSTARTER_PURCHASE,
+      source: 'payment_col',
+      externalId: chargeId,
+      description: `Collection #${payload.collectionId}`,
+    });
+
+    setImmediate(() => dispatchNotifications(payload.userId, xpResult, 'payment_col'));
+    metrics.incr('payments.success');
+    return { status: 'processed', paymentId };
+  });
+}
+
 /** Universal dispatch — call from the bot.on('successful_payment') handler. */
 export async function processSuccessfulPayment(
   payloadJson: string,
@@ -377,5 +448,7 @@ export async function processSuccessfulPayment(
       return processUpgradePayment(payload, 'stars', amount, currency, chargeId);
     case 'ks':
       return processKickstarterPayment(payload, amount, currency, chargeId);
+    case 'col':
+      return processCollectionPayment(payload, amount, currency, chargeId);
   }
 }

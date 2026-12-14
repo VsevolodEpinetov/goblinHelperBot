@@ -421,7 +421,7 @@
             el('div', { class: 'row__thumb' }, [collection.cover ? el('img', { src: collection.cover, alt: '', loading: 'lazy' }) : el('u')]),
             el('div', { class: 'collection__title' }, [
               el('div', { class: 'row__name', text: collection.studio }),
-              el('div', { class: 'row__sub', text: [count(collection.releases, RELEASES), collection.years].filter(Boolean).join(' · ') }),
+              el('div', { class: 'row__sub', text: [count(collection.releases, RELEASES), collection.years, collection.price ? stars(collection.price) : null].filter(Boolean).join(' · ') }),
             ]),
           ]);
           return { hay: collection.studio.toLowerCase(), node: node };
@@ -432,7 +432,7 @@
             el('span', { text: count(cards.length, ['студия', 'студии', 'студий']) }),
           ]),
           el('div', { class: 'hint', text: cards.length
-            ? 'Все релизы одной студии в одном канале. Коллекции закрытые: что внутри, видно всем, а доступ выдаёт совет логова.'
+            ? 'Все релизы одной студии в одном канале. Что внутри, видно всем. Где указана цена, доступ можно купить; в остальные впускает совет логова.'
             : 'Коллекций пока нет: совет ещё собирает первые.' }),
         ].concat(cards.length >= SEARCH_FROM ? listSearch(cards, { placeholder: 'Найти студию', empty: 'Такой коллекции нет.' }) : [])
           .concat(cards.map(function (card) { return card.node; }))));
@@ -471,6 +471,86 @@
     ]);
   }
 
+  var DOOR_ERRORS = {
+    no_access: 'Доступа в эту коллекцию за тобой нет.',
+    not_for_sale: 'Эта коллекция сейчас не продаётся.',
+    sold_out: 'Места в этой коллекции кончились.',
+    failed: 'Телеграм не ответил. Попробуй ещё раз через минуту.',
+  };
+
+  function doorError(err) {
+    var code = err && err.message;
+    if (tg) tg.showAlert(DOOR_ERRORS[code] || 'Не получилось: ' + (code || 'ошибка'));
+  }
+
+  // Ключ — одноразовая ссылка-заявка: бот одобрит её только тому, кому выписал.
+  function enterCollection(button, collection) {
+    var label = button.textContent;
+    button.textContent = 'Несу ключ…';
+    button.disabled = true;
+    api('/api/collection/enter', { method: 'POST', body: { id: collection.id } })
+      .then(function (reply) { openLink(reply.url); })
+      .catch(doorError)
+      .then(function () {
+        button.textContent = label;
+        button.disabled = false;
+      });
+  }
+
+  function buyCollection(button, collection) {
+    if (!tg || !tg.openInvoice) {
+      if (tg) tg.showAlert('Оплата звёздами доступна только из телеграма.');
+      return;
+    }
+    var label = button.textContent;
+    button.textContent = 'Открываю оплату…';
+    button.disabled = true;
+    api('/api/buy/collection', { method: 'POST', body: { id: collection.id } })
+      .then(function (reply) {
+        tg.openInvoice(reply.url, function (status) {
+          if (status === 'failed') tg.showAlert('Оплата не прошла. Попробуй ещё раз.');
+          // Доступ записывает бот: после оплаты перечитываем экран, а не верим окну оплаты.
+          if (status === 'paid') return openCollection(collection.id);
+          button.textContent = label;
+          button.disabled = false;
+        });
+      })
+      .catch(function (err) {
+        button.textContent = label;
+        button.disabled = false;
+        doorError(err);
+      });
+  }
+
+  function collectionDoor(collection) {
+    if (collection.access === 'member') {
+      return el('button', { class: 'btn cut-s', text: 'Открыть канал коллекции', onclick: function () { openLink(collection.channelUrl); } });
+    }
+    if (collection.access === 'granted') {
+      return el('div', { class: 'stack' }, [
+        el('div', { class: 'hint', text: 'Доступ в эту коллекцию у тебя есть. Ключ пустит только тебя: нажми, и бот одобрит заявку в канал.' }),
+        el('button', { class: 'btn cut-s', text: 'Войти в канал', onclick: function (event) { enterCollection(event.currentTarget, collection); } }),
+      ]);
+    }
+    if (collection.access === 'buy') {
+      return el('div', { class: 'stack' }, [
+        el('div', { class: 'hint', text: 'Доступ в канал коллекции навсегда: все релизы студии, что уже лежат, и те, что добавятся.'
+          + (collection.seatsLeft !== null ? ' Осталось мест: ' + collection.seatsLeft + '.' : '') }),
+        el('button', { class: 'btn cut-s', text: 'Купить доступ за ' + stars(collection.price), onclick: function (event) { buyCollection(event.currentTarget, collection); } }),
+      ]);
+    }
+    if (collection.access === 'soldOut') {
+      return el('div', { class: 'stack' }, [
+        el('span', { class: 'stencil stencil--lock', text: 'мест нет' }),
+        el('div', { class: 'hint', text: 'Все места в этой коллекции заняты. Что внутри, видно ниже.' }),
+      ]);
+    }
+    return el('div', { class: 'stack' }, [
+      el('span', { class: 'stencil stencil--lock', text: 'закрытая' }),
+      el('div', { class: 'hint', text: 'Эта коллекция не продаётся: в неё впускает совет логова. Что внутри, видно ниже.' }),
+    ]);
+  }
+
   function renderCollection(collection) {
     if (state.tab !== 'collection') return;
     var groups = [];
@@ -496,12 +576,7 @@
             el('b', { text: collection.studio }),
             el('span', { text: count(collection.entries.length, RELEASES) }),
           ]),
-          collection.member
-            ? el('button', { class: 'btn cut-s', text: 'Открыть канал коллекции', onclick: function () { openLink(collection.channelUrl); } })
-            : el('div', { class: 'stack' }, [
-                el('span', { class: 'stencil stencil--lock', text: 'закрытая' }),
-                el('div', { class: 'hint', text: 'Ты не состоишь в канале этой коллекции. Доступ выдаёт совет логова, а что внутри, видно ниже.' }),
-              ]),
+          collectionDoor(collection),
         ]),
       ]),
     ];

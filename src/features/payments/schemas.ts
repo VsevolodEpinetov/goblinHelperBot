@@ -28,6 +28,11 @@ export const PaymentPayload = z.discriminatedUnion('t', [
     userId: z.number(),
     kickstarterId: z.number().int(),
   }),
+  z.object({
+    t: z.literal('col'),
+    userId: z.number(),
+    collectionId: z.number().int().positive(),
+  }),
 ]);
 
 export type PaymentPayloadT = z.infer<typeof PaymentPayload>;

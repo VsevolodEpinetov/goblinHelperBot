@@ -15,9 +15,16 @@ import { basePrice, isTestUser, oldBasePrice } from '../features/subscriptions/p
 import { TIERS } from '../shared/loyalty-config';
 import { isHistoricalPeriod, parsePeriod } from '../shared/period';
 import { computePrice } from '../shared/pricing';
+import { isStaff } from '../shared/user-status';
 
 import { readAvatars } from './avatars';
-import { listCollectionTiles, readCollectionShelf } from './collections';
+import {
+  buyCollection,
+  enterCollection,
+  listCollectionTiles,
+  readCollectionShelf,
+  type DoorReply,
+} from './collections';
 import {
   currentPeriod,
   ensureUser,
@@ -66,9 +73,22 @@ const isScrollKind = (id: string): id is ScrollKind => id in SCROLLS;
  * клиент присылает только «какой месяц», но никогда «мне можно» или «сколько стоит».
  */
 
-type MemberGate = { ok: true; session: Session } | { ok: false; reply: JsonReply };
+type MemberGate = { ok: true; session: Session; staff: boolean } | { ok: false; reply: JsonReply };
 
 const deny = (reason: string, status = 401): JsonReply => ({ status, body: { error: reason } });
+
+const DOOR_STATUS: Record<Exclude<DoorReply['status'], 'ok'>, number> = {
+  no_collection: 404,
+  no_access: 403,
+  not_for_sale: 409,
+  sold_out: 409,
+  failed: 502,
+};
+
+const doorReply = (reply: DoorReply): JsonReply =>
+  reply.status === 'ok'
+    ? { body: { url: reply.url } }
+    : deny(reply.status, DOOR_STATUS[reply.status]);
 
 export function buildRoutes(botToken: string): Record<string, Handler> {
   const secret = deriveSecret(botToken);
@@ -89,7 +109,7 @@ export function buildRoutes(botToken: string): Record<string, Handler> {
     if (!found.goblin.approved || !found.goblin.paidCurrent) {
       return { ok: false, reply: deny('locked', 403) };
     }
-    return { ok: true, session: found.session };
+    return { ok: true, session: found.session, staff: isStaff(found.goblin.roles) };
   }
 
   function priceFor(input: {
@@ -384,8 +404,35 @@ export function buildRoutes(botToken: string): Record<string, Handler> {
       if (!gate.ok) return gate.reply;
       const id = Number(url.searchParams.get('id'));
       if (!Number.isInteger(id) || id <= 0) return deny('bad_request', 400);
-      const shelf = await readCollectionShelf({ id, userId: gate.session.userId, botToken });
+      const shelf = await readCollectionShelf({
+        id,
+        userId: gate.session.userId,
+        staff: gate.staff,
+        botToken,
+      });
       return shelf ? { body: shelf } : deny('no_collection', 404);
+    },
+
+    /** Взять ключ в канал коллекции: тем, кто купил доступ или кого впустил совет. */
+    'POST /api/collection/enter': async ({ bearer, body }) => {
+      const gate = await withMember(bearer);
+      if (!gate.ok) return gate.reply;
+      const id = readId(body);
+      if (!id) return deny('bad_request', 400);
+      return doorReply(
+        await enterCollection({ id, userId: gate.session.userId, staff: gate.staff, botToken }),
+      );
+    },
+
+    /** Купить доступ в коллекцию за звёзды: право войти запишет бот по successful_payment. */
+    'POST /api/buy/collection': async ({ bearer, body }) => {
+      const gate = await withMember(bearer);
+      if (!gate.ok) return gate.reply;
+      const id = readId(body);
+      if (!id) return deny('bad_request', 400);
+      return doorReply(
+        await buyCollection({ id, userId: gate.session.userId, staff: gate.staff, botToken }),
+      );
     },
 
     'GET /api/kickstarters': async ({ bearer }) => {
