@@ -1,5 +1,5 @@
 import { ago, classes, clock, fullTime, html, icon, number, raw } from './ops.js';
-import { memberChats } from './rosters.js';
+import { memberChats, rosterPeople } from './rosters.js';
 import {
   COUNCIL_ROLES,
   DATE,
@@ -534,6 +534,11 @@ function chatStatus(tierInfo) {
     : html`<span class="ops-status danger">${icon('circle-alert')}не привязан</span>`;
 }
 
+/** Сумма по обоим каналам месяца из прочитанных составов. */
+function monthCount(month, rosters, field) {
+  return ['regular', 'plus'].reduce((sum, tier) => sum + (rosters?.[month[tier].chatId]?.[field] ?? 0), 0);
+}
+
 export function monthsView(data) {
   const openId = params().get('id');
   return html`<div class="ops-toolbar">
@@ -541,9 +546,21 @@ export function monthsView(data) {
         <span class="ops-status ok">${icon('bot')}Каналы заводит агент на два месяца вперёд</span>
       </div>
     </div>
-    <div class="ops-table" style="--cols: minmax(130px, 1fr) 140px 140px ${openId ? '' : '90px 90px 90px'}">
+    ${(data.chats ?? []).length
+      ? html`<div class="ops-table" style="--cols: minmax(130px, 1fr) ${openId ? '' : '160px '}90px">
+          <div class="ops-tr ops-thead"><span>Чат</span>${openId ? '' : html`<span>Что это</span>`}<span class="right">Людей</span></div>
+          ${data.chats.map(
+            (chat) => html`<div class="${classes('ops-tr clickable', chat.chatId === openId && 'is-selected')}" data-open-id="${chat.chatId}">
+              <span class="strong ops-ellipsis">${chat.title}</span>
+              ${openId ? '' : html`<span class="t2">${chat.kind === 'main' ? 'Главный зал' : 'Чат вне месяцев'}</span>`}
+              <span class="num right">${chat.readable ? chat.members : '—'}</span>
+            </div>`,
+          )}
+        </div>`
+      : ''}
+    <div class="ops-table" style="--cols: minmax(130px, 1fr) 140px 140px ${openId ? '' : '90px 90px 90px 110px 90px'}">
       <div class="ops-tr ops-thead"><span>Месяц</span><span>Канал, обычный</span><span>Группа, расширенный</span>
-        ${openId ? '' : html`<span class="right">Вошли</span><span class="right">Оплатили</span><span class="right">Релизов</span>`}</div>
+        ${openId ? '' : html`<span class="right">Вошли</span><span class="right">Оплатили</span><span class="right">В каналах</span><span>Без оплаты</span><span class="right">Релизов</span>`}</div>
       ${data.items.map((month) => {
         const attn = month.period <= data.period && (!month.regular.chatId || !month.plus.chatId);
         return html`<div class="${classes('ops-tr clickable', month.period === openId && 'is-selected', attn && month.period !== openId && 'is-attn')}" data-open-id="${month.period}">
@@ -554,13 +571,25 @@ export function monthsView(data) {
             ? ''
             : html`<span class="num right">${month.regular.joined + month.plus.joined}</span>
               <span class="num right">${month.regular.paid + month.plus.paid}</span>
+              <span class="num right">${monthCount(month, data.rosters, 'members') || ''}</span>
+              <span>${monthCount(month, data.rosters, 'unpaid') ? html`<span class="ops-status warn">${icon('wallet')}${monthCount(month, data.rosters, 'unpaid')}</span>` : ''}</span>
               <span class="num right">${month.releases.length}</span>`}
         </div>`;
       })}
     </div>`;
 }
 
-export function monthDrawer(month, titles) {
+const MONTH_TABS = ['overview', 'regular', 'plus'];
+
+export function monthDrawer(month, context) {
+  const { titles, rosters } = context;
+  const wanted = params().get('sub');
+  const sub = MONTH_TABS.includes(wanted) ? wanted : 'overview';
+  const inChannel = (tier) => rosters[month[tier].chatId];
+  const tabLabel = (tier) => {
+    const roster = inChannel(tier);
+    return `${capital(tierLabel(tier))}${roster?.readable ? ` · ${roster.members}` : ''}`;
+  };
   const tierBlock = (tier) => {
     const info = month[tier];
     const command = `/this_is ${month.period} ${tier}`;
@@ -572,6 +601,10 @@ export function monthDrawer(month, titles) {
           : html`<span class="ops-status danger">${icon('circle-alert')}Не привязан: оплатившим не уйдёт ключ</span>`}</dd>
         <dt>Вошли по ключу</dt><dd class="num">${info.joined}</dd>
         <dt>Оплатили</dt><dd class="num">${info.paid}</dd>
+        ${inChannel(tier)?.readable
+          ? html`<dt>Сейчас в канале</dt><dd><span class="num">${inChannel(tier).members}</span>${inChannel(tier).unpaid ? html` <span class="ops-status warn">${icon('wallet')}без оплаты ${inChannel(tier).unpaid}</span>` : ''}
+              <button type="button" class="ops-btn ghost sm" data-sub="${tier}">${icon('users')}Кто в канале</button></dd>`
+          : ''}
         ${info.chatId
           ? ''
           : html`<dt>Привязать руками</dt>
@@ -586,7 +619,19 @@ export function monthDrawer(month, titles) {
         <div class="ops-meta mono">${month.period}</div></div>
       ${closeButton}
     </div>
-    <div class="ops-drawer-body">
+    <div class="drawer-tabs">
+      <div class="ops-seg sm" role="group" aria-label="Раздел карточки">
+        <button type="button" data-sub="overview" aria-pressed="${String(sub === 'overview')}">Обзор</button>
+        <button type="button" data-sub="regular" aria-pressed="${String(sub === 'regular')}">${tabLabel('regular')}</button>
+        <button type="button" data-sub="plus" aria-pressed="${String(sub === 'plus')}">${tabLabel('plus')}</button>
+      </div>
+    </div>
+    ${sub === 'overview' ? '' : html`<div class="ops-drawer-body"><div class="stack">
+      ${!month[sub].chatId
+        ? html`<div class="ops-hint">Канал этого уровня ещё не привязан.</div>`
+        : context.loading ? html`<div class="ops-loading"><div class="ops-skeleton"></div><div class="ops-skeleton"></div><div class="ops-skeleton"></div></div>` : rosterPeople(context.roster)}
+    </div></div>`}
+    <div class="ops-drawer-body" ${sub === 'overview' ? '' : 'hidden'}>
       ${tierBlock('regular')}
       ${tierBlock('plus')}
       <div class="stack">

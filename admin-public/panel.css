@@ -676,15 +676,6 @@ label.ops-btn {
   padding: 0 24px 8px;
 }
 
-.cols-rosters {
-  --cols: minmax(220px, 1.6fr) 120px 80px 130px 130px 120px;
-}
-.cols-rosters-narrow {
-  --cols: minmax(0, 1fr) 70px;
-}
-.cols-rosters .rosters-closed {
-  grid-column: span 2;
-}
 .cols-roster-people {
   --cols: minmax(0, 1fr) auto;
 }

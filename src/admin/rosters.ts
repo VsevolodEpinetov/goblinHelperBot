@@ -50,6 +50,8 @@ export interface RosterCard extends RosterItem {
 
 export interface PersonChat {
   chatId: string;
+  /** У чата коллекции — её номер: по нему открывается карточка коллекции. */
+  collectionId: number | null;
   title: string;
   kind: RosterKind;
   period: string | null;
@@ -78,20 +80,24 @@ interface MemberRow {
 
 interface Bindings {
   kindOf(chatId: string): Pick<RosterItem, 'kind' | 'period' | 'tier'>;
+  collectionOf(chatId: string): number | null;
 }
 
 async function readBindings(): Promise<Bindings> {
   const [months, collections]: [
     Array<{ chat_id: string; period: string; type: 'regular' | 'plus' }>,
-    Array<{ chat_id: string }>,
+    Array<{ chat_id: string; id: number }>,
   ] = await Promise.all([
     db('months').whereNotNull('chat_id').select('chat_id', 'period', 'type'),
-    db('collections').whereNotNull('chat_id').select('chat_id'),
+    db('collections').whereNotNull('chat_id').select('chat_id', 'id'),
   ]);
   const monthOf = new Map(months.map((month) => [month.chat_id, month]));
-  const collectionIds = new Set(collections.map((collection) => collection.chat_id));
+  const collectionIds = new Map(
+    collections.map((collection) => [collection.chat_id, collection.id]),
+  );
   const mainGroupId = featureConfig().mainGroupId;
   return {
+    collectionOf: (chatId) => collectionIds.get(chatId) ?? null,
     kindOf(chatId) {
       const month = monthOf.get(chatId);
       if (month) return { kind: 'month', period: month.period, tier: month.type };
@@ -264,6 +270,7 @@ export async function chatsOfPerson(userId: number): Promise<PersonChat[]> {
     ]);
   return rows.map((row) => ({
     chatId: row.chat_id,
+    collectionId: bindings.collectionOf(row.chat_id),
     title: row.title,
     ...bindings.kindOf(row.chat_id),
     role: row.role,

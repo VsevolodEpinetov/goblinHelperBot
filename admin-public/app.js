@@ -4,7 +4,7 @@ import { GRANTABLE_ROLES, ROLE_LABELS, ROLE_RANK, TROPHY_TITLES, capital, grantC
 import { COLLAGE_LIMIT, buildCover, toJpeg } from './cover.js';
 import { SHARING_SHELL, applyMarks, loadSharing, mountSharing, sharing, snapshotStatus, studioDrawer, toggledSources } from './sharing.js';
 import { collectionDrawer, collectionsTable, collectionsView } from './collections.js';
-import { rosterDrawer, rostersTable, rostersView } from './rosters.js';
+import { chatDrawer } from './rosters.js';
 import {
   applicationDrawer,
   applicationsView,
@@ -36,10 +36,7 @@ const SECTIONS = [
   },
   {
     title: 'Люди',
-    items: [
-      { key: 'members', label: 'Участники', icon: 'users' },
-      { key: 'rosters', label: 'Составы', icon: 'castle' },
-    ],
+    items: [{ key: 'members', label: 'Участники', icon: 'users' }],
   },
   {
     title: 'Логово',
@@ -160,7 +157,6 @@ function listPath(tab) {
   if (tab === 'months') return '/api/months';
   if (tab === 'releases') return '/api/releases';
   if (tab === 'collections') return '/api/collections';
-  if (tab === 'rosters') return '/api/rosters';
   if (tab === 'journal') {
     const kind = query.get('kind');
     return `/api/journal${kind && kind !== 'all' ? `?kind=${kind}` : ''}`;
@@ -174,7 +170,6 @@ function drawerPath(tab, id) {
   if (tab === 'members') return `/api/member?id=${id}`;
   if (tab === 'releases') return `/api/release?id=${id}`;
   if (tab === 'collections') return `/api/collection?id=${id}`;
-  if (tab === 'rosters') return `/api/roster?id=${id}`;
   return null;
 }
 
@@ -258,7 +253,6 @@ function bodyMarkup(tab, data) {
   if (tab === 'months') return monthsView(data);
   if (tab === 'releases') return releasesView(data);
   if (tab === 'collections') return collectionsView(data);
-  if (tab === 'rosters') return rostersView(data);
   if (tab === 'journal') return journalView({ items: data.items, more: data.items.length >= 100 && !data.exhausted });
   return '';
 }
@@ -307,15 +301,14 @@ function renderBody(tab) {
   // Список участников рисуется отдельно от панели поиска, иначе поле теряет фокус на каждой букве.
   const query = params();
   // У коллекций то же самое: в панели живут поиск и поле новой студии.
-  const ownSearch = tab === 'collections' || tab === 'rosters';
+  const ownSearch = tab === 'collections';
   const ownTable = tab === 'members' || ownSearch;
   const key = `${tab}|${path}|${ownSearch ? '' : query.get('filter')}|${ownTable ? '' : query.get('id')}|${ownSearch ? '' : JSON.stringify(data).length}`;
   if (key !== renderedBodyKey || !ownTable) patch(body, bodyMarkup(tab, data));
   renderedBodyKey = key;
   if (tab === 'members') patch(document.getElementById('members-table'), membersTable(data));
   if (ownSearch) {
-    if (tab === 'collections') patch(document.getElementById('collections-table'), collectionsTable(data));
-    else patch(document.getElementById('rosters-table'), rostersTable(data));
+    patch(document.getElementById('collections-table'), collectionsTable(data));
     for (const chip of body.querySelectorAll('[data-filter="filter"]')) chip.setAttribute('aria-pressed', String(chip.dataset.value === (query.get('filter') ?? 'all')));
   }
   return data;
@@ -323,8 +316,19 @@ function renderBody(tab) {
 
 function drawerMarkup(tab, id, listData) {
   if (tab === 'months') {
+    // Чат вне месяцев (главный зал и прочие) открывается по своему id, месяц — по периоду.
+    if (id.startsWith('-')) {
+      const chat = read(`/api/roster?id=${id}`);
+      return { wide: true, markup: chat ? chatDrawer(chat) : html`<div class="ops-drawer-body">${skeleton}</div>` };
+    }
     const month = listData?.items.find((entry) => entry.period === id);
-    return month ? { wide: false, markup: monthDrawer(month, listData.titles) } : null;
+    if (!month) return null;
+    // Состав читаем только у открытой вкладки: в канале месяца сотни человек.
+    const tier = params().get('sub');
+    const chatId = tier === 'regular' || tier === 'plus' ? month[tier].chatId : null;
+    const known = chatId ? listData.rosters?.[chatId] : null;
+    const roster = known ? read(`/api/roster?id=${chatId}`) : null;
+    return { wide: true, markup: monthDrawer(month, { titles: listData.titles, rosters: listData.rosters ?? {}, roster, loading: Boolean(known) && !roster }) };
   }
   if (tab === 'sharing') {
     const markup = studioDrawer({ name: id, month: params().get('month'), releases: read('/api/releases')?.items });
@@ -340,7 +344,6 @@ function drawerMarkup(tab, id, listData) {
   }
   if (tab === 'releases') return { wide: true, markup: releaseDrawer(data, state.cover) };
   if (tab === 'collections') return { wide: true, markup: collectionDrawer(data) };
-  if (tab === 'rosters') return { wide: true, markup: rosterDrawer(data) };
   if (tab === 'applications') return { wide: false, markup: applicationDrawer(data) };
   if (tab === 'sbp') return { wide: true, markup: sbpDrawer(data) };
   if (tab === 'members') {
@@ -766,6 +769,8 @@ document.addEventListener('click', async (event) => {
   if (collectionStatus) return saveCollection(collectionStatus, { status: collectionStatus.dataset.collectionStatus }, 'Статус сохранён');
   const collectionToggle = target.closest('[data-collection-toggle]');
   if (collectionToggle) return saveCollection(collectionToggle, { [collectionToggle.dataset.collectionToggle]: collectionToggle.getAttribute('aria-pressed') !== 'true' }, 'Сохранено');
+  const peopleChip = target.closest('[data-people]');
+  if (peopleChip) return navigate({ people: peopleChip.dataset.people }, { replace: true });
   const expelButton = target.closest('[data-expel]');
   if (expelButton) {
     return confirmDialog({ text: expelText(expelButton.dataset.name, 0).replace('Сейчас он ни в одном не состоит, но войти уже не сможет. ', ''), confirmLabel: 'Выгнать отовсюду', cancelLabel: 'Отмена' })
@@ -825,15 +830,6 @@ document.addEventListener('input', (event) => {
     else next.delete(shareParam);
     history.replaceState(null, '', `?${next}`);
     mountSharing({ selected: next.get('id'), month: next.get('month') });
-    return;
-  }
-  if (event.target.id === 'roster-search') {
-    const next = params();
-    if (event.target.value) next.set('q', event.target.value);
-    else next.delete('q');
-    history.replaceState(null, '', `?${next}`);
-    const data = cache.get('/api/rosters');
-    if (data) patch(document.getElementById('rosters-table'), rostersTable(data));
     return;
   }
   if (event.target.id === 'collection-search') {

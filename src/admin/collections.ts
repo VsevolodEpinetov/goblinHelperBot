@@ -4,6 +4,7 @@ import { grantCollectionAccess } from '../features/collections/access';
 import { groupMessageUrl } from '../web/data';
 
 import { HttpError } from './http';
+import { readRoster, type RosterCard } from './rosters';
 
 /**
  * Коллекции студий: канал, где лежат все релизы одной студии. Совет ведёт здесь учёт,
@@ -76,6 +77,8 @@ export interface CollectionCard extends CollectionItem {
   months: CollectionMonth[];
   /** Кому открыт вход: купившие доступ и те, кого впустил совет. */
   guests: CollectionGuest[];
+  /** Кто сейчас в канале коллекции; пусто, пока агент его не прочитал. */
+  roster: RosterCard | null;
 }
 
 interface CollectionRow {
@@ -280,6 +283,7 @@ export async function readCollection(id: number): Promise<CollectionCard | null>
     loose: items.filter((item) => !item.period).length,
     months,
     guests: await readGuests(id),
+    roster: row.chat_id ? await readRoster(row.chat_id) : null,
   };
 }
 

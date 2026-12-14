@@ -360,7 +360,17 @@ export function buildRoutes(): Record<string, Handler> {
       const titles = await chatTitles(
         months.flatMap((month) => [month.regular.chatId, month.plus.chatId]),
       );
-      return { body: { items: months, titles: Object.fromEntries(titles), period: thisPeriod() } };
+      // Составы каналов месяцев и чаты вне месяцев и коллекций: главный зал и прочие.
+      const rosters = await listRosters();
+      return {
+        body: {
+          items: months,
+          titles: Object.fromEntries(titles),
+          period: thisPeriod(),
+          rosters: Object.fromEntries(rosters.map((roster) => [roster.chatId, roster])),
+          chats: rosters.filter((roster) => roster.kind === 'main' || roster.kind === 'other'),
+        },
+      };
     }),
 
     'GET /api/releases': guarded(async () => ({ body: { items: await listReleases() } })),
@@ -454,8 +464,6 @@ export function buildRoutes(): Record<string, Handler> {
       );
       return { body: await saveCollection({ actorId: viewer.userId, ...body }) };
     }),
-
-    'GET /api/rosters': guarded(async () => ({ body: { items: await listRosters() } })),
 
     'GET /api/roster': guarded(async (ctx) => {
       const roster = await readRoster(ctx.url.searchParams.get('id') ?? '');

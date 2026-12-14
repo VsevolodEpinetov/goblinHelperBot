@@ -1,6 +1,7 @@
 import { classes, html, icon, raw } from './ops.js';
 import { capital, params, periodLabel } from './format.js';
 import { mediaSrc } from './cover.js';
+import { rosterPeople, rosterTitle } from './rosters.js';
 
 export const COLLECTION_STATUS = {
   actual: { label: 'Актуальна', tone: 'ok', icon: 'circle-check' },
@@ -254,6 +255,7 @@ export function collectionDrawer(collection) {
           : ''}
       </dl>
       ${collection.hasChannel ? guestsBlock(collection) : ''}
+      ${collection.hasChannel ? html`<h3 class="section-title">${rosterTitle(collection.roster)}</h3>${rosterPeople(collection.roster)}` : ''}
       ${buildBlock(collection)}
       ${monthsBlock(collection)}
     </div>`;
