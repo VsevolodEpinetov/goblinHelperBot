@@ -91,6 +91,7 @@ export function rostersView(data) {
 }
 
 function personMarks(person) {
+  if (person.expelled) return html`<span class="ops-status danger">${icon('log-out')}выгнан, ждёт Шефа</span>`;
   return html`${person.known ? '' : html`<span class="ops-status warn">${icon('circle-alert')}бот не знает</span>`}
     ${person.paid === false ? html`<span class="ops-status warn">${icon('wallet')}без оплаты</span>` : ''}`;
 }
@@ -128,7 +129,10 @@ export function rosterDrawer(chat) {
                           : html`<div class="strong ops-ellipsis">${person.name}</div>`}
                         <div class="ops-sub ops-ellipsis">${person.role === 'member' ? '' : `${ROLE_LABELS[person.role] ?? person.role} · `}${person.username ? `@${person.username} · ` : ''}<span class="mono">id ${person.userId}</span></div>
                       </div>
-                      <span class="roster-marks">${personMarks(person)}</span>
+                      <span class="roster-marks">${personMarks(person)}
+                        ${person.expelled || person.role === 'creator'
+                          ? ''
+                          : html`<button type="button" class="ops-btn ghost icon" data-expel="${person.userId}" data-name="${person.name}" title="Выгнать отовсюду" aria-label="Выгнать ${person.name} отовсюду">${icon('log-out')}</button>`}</span>
                     </div>`,
                   )}
                 </div>`

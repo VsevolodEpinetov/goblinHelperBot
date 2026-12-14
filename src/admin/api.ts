@@ -50,6 +50,7 @@ import {
   thisPeriod,
   periodShift,
 } from './data';
+import { expel, pardon, readExpulsion } from './expulsions';
 import {
   HttpError,
   type BinaryReply,
@@ -265,7 +266,23 @@ export function buildRoutes(): Record<string, Handler> {
     'GET /api/member': guarded(async (ctx) => {
       const member = await readMember(idParam(ctx.url));
       if (!member) throw new HttpError(404, 'not_found', 'Человек не найден');
-      return { body: { ...member, chats: await chatsOfPerson(member.id) } };
+      const [chats, expulsion] = await Promise.all([
+        chatsOfPerson(member.id),
+        readExpulsion(member.id),
+      ]);
+      return { body: { ...member, chats, expulsion } };
+    }),
+
+    /** Выгнать отовсюду. Работает и для того, кого бот не знает: id берётся из состава чата. */
+    'POST /api/member/expel': guarded(async (ctx, viewer) => {
+      const body = parse(z.object({ id: z.number().int().positive() }), ctx.body);
+      return { body: await expel({ actorId: viewer.userId, userId: body.id }) };
+    }),
+
+    'POST /api/member/pardon': guarded(async (ctx, viewer) => {
+      const body = parse(z.object({ id: z.number().int().positive() }), ctx.body);
+      await pardon({ actorId: viewer.userId, userId: body.id });
+      return { body: { ok: true } };
     }),
 
     'POST /api/member/role': guarded(async (ctx, viewer) => {

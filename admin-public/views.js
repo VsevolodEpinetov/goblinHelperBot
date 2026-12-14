@@ -314,6 +314,26 @@ export function membersTable(data) {
   </div>`;
 }
 
+/** Изгнание: человека убирают из всех чатов логова. Что уже сделано, видно по счётчикам. */
+function expulsionBlock(member) {
+  const expulsion = member.expulsion;
+  const inChats = (member.chats ?? []).length;
+  if (!expulsion) {
+    return html`<div class="ops-line">
+      <button class="ops-btn" data-action="expel">${icon('log-out')}Выгнать отовсюду</button>
+      <span class="ops-hint">${inChats ? `Уберём из всех чатов логова (сейчас состоит в ${inChats}) и заблокируем в боте` : 'В чатах логова его сейчас нет; закроем вход во все и заблокируем в боте'}</span>
+    </div>`;
+  }
+  return html`<div class="ops-line">
+      <span class="ops-status danger">${icon('log-out')}Выгнан ${fullTime(expulsion.at)}</span>
+      <button class="ops-btn" data-action="pardon">${icon('lock-open')}Снять изгнание</button>
+    </div>
+    <div class="ops-hint">Закрыто чатов: ${expulsion.done} из ${expulsion.total}${expulsion.queued ? `. Ещё ${expulsion.queued} ждут Гоблин Шефа: он проходит по ним раз в час` : ''}${expulsion.failed.length ? `. Не вышло в ${expulsion.failed.length}` : ''}.</div>
+    ${expulsion.failed.length
+      ? html`<div class="list">${expulsion.failed.map((chat) => html`<div class="list-row"><span class="grow ops-ellipsis">${chat.title}</span><span class="t3">${chat.note ?? 'не вышло'}</span></div>`)}</div>`
+      : ''}`;
+}
+
 const MEMBER_TABS = [
   ['overview', 'Обзор'],
   ['months', 'Месяцы'],
@@ -401,13 +421,14 @@ function memberSection(member, sub, context) {
       ? ''
       : html`<div class="stack">
           <h3 class="section-title">Доступ</h3>
-          <div class="ops-line">
+          <div class="ops-line" ${member.expulsion ? 'hidden' : ''}>
             ${banned
               ? html`<span class="ops-status danger">${icon('ban')}Заблокирован</span>
                 <button class="ops-btn" data-action="unban">${icon('lock-open')}Разблокировать</button>`
               : html`<button class="ops-btn" data-action="ban">${icon('ban')}Заблокировать</button>
                 <span class="ops-hint">Бот перестанет отвечать, ключи не выдаются</span>`}
           </div>
+          ${expulsionBlock(member)}
         </div>`}`;
 }
 
@@ -727,6 +748,8 @@ export function journalAction(entry) {
     'sbp.reject': 'Не зачёл перевод СБП',
     'sbp.already_owned': 'Перевод не зачтён: доступ уже есть',
     'sbp.close': 'Закрыл перевод без сообщения',
+    'member.expel': 'Выгнал отовсюду',
+    'member.pardon': 'Снял изгнание',
     'role.grant': role === 'banned' ? 'Заблокировал' : 'Выдал роль',
     'role.remove': role === 'banned' ? 'Разблокировал' : 'Снял роль',
     'month.grant': 'Выдал месяц',
@@ -767,6 +790,8 @@ export function journalDetail(entry) {
     case 'sbp.close':
     case 'sbp.already_owned':
       return `№${detail.paymentId} · ${detail.collection ? `коллекция «${detail.collection}»` : month(detail.period, detail.tier)}`;
+    case 'member.expel':
+      return `чатов ${detail.chats}`;
     case 'role.grant':
     case 'role.remove':
       return detail.role === 'banned' ? '' : `${ROLE_LABELS[detail.role] ?? detail.role} (${detail.role})`;

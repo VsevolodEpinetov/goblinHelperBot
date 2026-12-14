@@ -36,6 +36,8 @@ export interface RosterPerson {
   known: boolean;
   /** Только для канала месяца: есть ли оплата этого месяца. */
   paid: boolean | null;
+  /** Выгнан отовсюду, а из этого чата его ещё не убрали. */
+  expelled: boolean;
   firstSeenAt: string;
 }
 
@@ -102,20 +104,23 @@ async function readBindings(): Promise<Bindings> {
 
 interface Ledger {
   known: Set<number>;
+  expelled: Set<number>;
   /** Те, кому открыты все архивы без оплаты: совет и друзья. */
   comped: Set<number>;
   paidKeys: Set<string>;
 }
 
 async function readLedger(): Promise<Ledger> {
-  const [users, roles, groups]: [
+  const [users, roles, groups, expelled]: [
     Array<{ id: string }>,
     Array<{ user_id: string; role: string }>,
     Array<{ user_id: string; period: string; type: string }>,
+    Array<{ user_id: string }>,
   ] = await Promise.all([
     db('users').select('id'),
     db('user_roles').select('user_id', 'role'),
     db('user_groups').select('user_id', 'period', 'type'),
+    db('expulsions').whereNull('lifted_at').select('user_id'),
   ]);
   const rolesOf = new Map<number, string[]>();
   for (const row of roles) {
@@ -124,6 +129,7 @@ async function readLedger(): Promise<Ledger> {
   }
   return {
     known: new Set(users.map((user) => Number(user.id))),
+    expelled: new Set(expelled.map((row) => Number(row.user_id))),
     comped: new Set(
       [...rolesOf].filter(([, held]) => hasAllArchiveAccess(held)).map(([userId]) => userId),
     ),
@@ -180,6 +186,7 @@ function toPerson(input: {
     role: row.role,
     known: ledger.known.has(userId),
     paid: paidFor({ ledger, userId, bound }),
+    expelled: ledger.expelled.has(userId),
     firstSeenAt: new Date(row.first_seen_at).toISOString(),
   };
 }

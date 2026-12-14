@@ -2,6 +2,8 @@ import { z } from 'zod';
 
 import { db } from '../db/client';
 
+import { expulsionQueue, QueueReport, recordQueueReport } from './expulsions';
+
 /**
  * Вход агента пайплайна в составы чатов. Агент читает участников под аккаунтом Гоблин Шефа
  * и приносит списки сюда:
@@ -122,7 +124,14 @@ function readStdin(): Promise<string> {
 }
 
 async function main(): Promise<string> {
-  if (!process.argv.includes('--roster')) throw new Error('нужен режим: --roster');
+  // Очередь изгнаний: что агенту выгнать или вернуть под аккаунтом Шефа, и его отчёт о сделанном.
+  if (process.argv.includes('--expel-queue')) return JSON.stringify(await expulsionQueue());
+  if (process.argv.includes('--expel-done')) {
+    return recordQueueReport(QueueReport.parse(JSON.parse(await readStdin())));
+  }
+  if (!process.argv.includes('--roster')) {
+    throw new Error('нужен режим: --roster, --expel-queue или --expel-done');
+  }
   const payload: unknown = JSON.parse(await readStdin());
   return recordRosters(RosterInput.parse(payload));
 }

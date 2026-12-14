@@ -519,6 +519,10 @@ async function mutate(control, path, payload, doneText) {
 
 const saveCollection = (control, changes, doneText) => mutate(control, '/api/collection/save', { id: Number(params().get('id')), ...changes }, doneText);
 
+const expelText = (name, inChats) =>
+  `Выгнать ${name} из всех чатов логова? ${inChats ? `Сейчас он состоит в ${inChats}.` : 'Сейчас он ни в одном не состоит, но войти уже не сможет.'} Бот перестанет ему отвечать. Где бот сам админ, человек вылетит сразу, остальные чаты закроет Гоблин Шеф в течение часа.`;
+const expelDone = (state) => `Выгнан. Закрыто чатов: ${state.done} из ${state.total}, остальные закроет Гоблин Шеф в течение часа`;
+
 const openMember = () => cache.get(drawerPath('members', params().get('id')));
 const openItem = (tab) => cache.get(drawerPath(tab, params().get('id')));
 
@@ -638,6 +642,15 @@ async function runAction(button) {
     if (!(await confirmDialog({ text: `Заблокировать ${member.name}? Бот перестанет ему отвечать, ключи выдаваться не будут.`, confirmLabel: 'Заблокировать', cancelLabel: 'Отмена' }))) return;
     return mutate(button, '/api/member/role', { id: member.id, role: 'banned', grant: true }, 'Заблокирован');
   }
+  if (action === 'expel') {
+    if (!(await confirmDialog({ text: expelText(member.name, (member.chats ?? []).length), confirmLabel: 'Выгнать отовсюду', cancelLabel: 'Отмена' }))) return;
+    return mutate(button, '/api/member/expel', { id: member.id }, expelDone);
+  }
+  if (action === 'pardon') {
+    const text = `Снять изгнание с ${member.name}? Запреты в чатах снимутся, бот снова начнёт отвечать. В чаты он сам не вернётся: ключи ему нужны заново.`;
+    if (!(await confirmDialog({ text, confirmLabel: 'Снять изгнание', cancelLabel: 'Отмена' }))) return;
+    return mutate(button, '/api/member/pardon', { id: member.id }, 'Изгнание снято. Запреты в чатах Гоблин Шеф снимет в течение часа');
+  }
   if (action === 'unban') return mutate(button, '/api/member/role', { id: member.id, role: 'banned', grant: false }, 'Разблокирован');
   if (action === 'month-revoke') {
     const { period, tier } = button.dataset;
@@ -753,6 +766,11 @@ document.addEventListener('click', async (event) => {
   if (collectionStatus) return saveCollection(collectionStatus, { status: collectionStatus.dataset.collectionStatus }, 'Статус сохранён');
   const collectionToggle = target.closest('[data-collection-toggle]');
   if (collectionToggle) return saveCollection(collectionToggle, { [collectionToggle.dataset.collectionToggle]: collectionToggle.getAttribute('aria-pressed') !== 'true' }, 'Сохранено');
+  const expelButton = target.closest('[data-expel]');
+  if (expelButton) {
+    return confirmDialog({ text: expelText(expelButton.dataset.name, 0).replace('Сейчас он ни в одном не состоит, но войти уже не сможет. ', ''), confirmLabel: 'Выгнать отовсюду', cancelLabel: 'Отмена' })
+      .then((agreed) => agreed && mutate(expelButton, '/api/member/expel', { id: Number(expelButton.dataset.expel) }, expelDone));
+  }
   const guestRemove = target.closest('[data-guest-remove]');
   if (guestRemove) {
     return confirmDialog({
