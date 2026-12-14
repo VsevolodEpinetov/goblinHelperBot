@@ -336,7 +336,7 @@ function expulsionBlock(member) {
 
 const MEMBER_TABS = [
   ['overview', 'Обзор'],
-  ['months', 'Месяцы'],
+  ['months', 'Месяцы и коллекции'],
   ['rewards', 'Свитки и трофеи'],
   ['payments', 'Платежи'],
   ['chats', 'Чаты'],
@@ -432,6 +432,27 @@ function memberSection(member, sub, context) {
         </div>`}`;
 }
 
+const COLLECTION_SOURCE = { stars: 'купил за звёзды', sbp: 'перевёл по СБП', council: 'впустил совет' };
+
+/** Коллекции, в которые у человека есть вход. Кто сидит в канале без записи, виден во вкладке «Чаты». */
+function memberCollections(member) {
+  const owned = member.collections ?? [];
+  return html`<div class="stack">
+    <h3 class="section-title">Коллекции · ${owned.length}</h3>
+    <div class="list">
+      ${owned.length
+        ? owned.map(
+            (entry) => html`<div class="list-row">
+              <a class="grow ops-ellipsis" href="?tab=collections&id=${entry.collectionId}" data-tab-link>${entry.studio}</a>
+              <span class="t3">${COLLECTION_SOURCE[entry.source]} · ${entry.joined ? 'в канале' : 'ещё не вошёл'}</span>
+              <button class="ops-btn ghost sm" data-action="collection-revoke" data-collection="${entry.collectionId}" data-studio="${entry.studio}">${icon('minus')}Забрать</button>
+            </div>`,
+          )
+        : html`<div class="list-row t3">Ни одной коллекции не куплено и не выдано</div>`}
+    </div>
+  </div>`;
+}
+
 function memberMonths(member, context) {
   const { period, tier } = context.grant;
   const choice = context.grantChoice;
@@ -471,7 +492,8 @@ function memberMonths(member, context) {
               <span class="ops-hint">${choice.plusOnly ? `Обычный за ${periodLabel(period)} уже открыт` : 'Расширенный открывает и обычный'}</span>
             </div>`
         : html`<p class="t3">Все месяцы у человека уже открыты.</p>`}
-    </div>`;
+    </div>
+    ${memberCollections(member)}`;
 }
 
 function memberRewards(member, context) {
@@ -517,7 +539,7 @@ function memberPayments(member) {
           (payment) => html`<div class="ops-tr">
             <span class="num t3">${payment.id}</span>
             <span class="num t2">${clock(payment.at)}</span>
-            <span class="ops-cell"><div>${payment.period ? `${capital(periodLabel(payment.period))}${payment.tier ? `, ${tierLabel(payment.tier)}` : ''}` : payment.kind}</div>
+            <span class="ops-cell"><div>${payment.period ? `${capital(periodLabel(payment.period))}${payment.tier ? `, ${tierLabel(payment.tier)}` : ''}` : member.paidCollections?.[payment.id] ? `Коллекция «${member.paidCollections[payment.id]}»` : payment.kind === 'col' ? 'Коллекция' : payment.kind}</div>
               <div class="ops-sub">${sourceLabel(payment.source)}${payment.status === 'completed' ? '' : payment.status === 'pending' ? ' · ждёт' : payment.status === 'closed' ? ' · закрыт вручную' : ' · не прошёл'}</div></span>
             <span class="${classes('num right', payment.status !== 'completed' && 't3')}">${money(payment.amount, payment.currency)}</span>
           </div>`,

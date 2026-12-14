@@ -655,6 +655,11 @@ async function runAction(button) {
     return mutate(button, '/api/member/pardon', { id: member.id }, 'Изгнание снято. Запреты в чатах Гоблин Шеф снимет в течение часа');
   }
   if (action === 'unban') return mutate(button, '/api/member/role', { id: member.id, role: 'banned', grant: false }, 'Разблокирован');
+  if (action === 'collection-revoke') {
+    const text = `Забрать у ${member.name} вход в коллекцию «${button.dataset.studio}»? Новый ключ он взять не сможет. Если он уже в канале, из канала это его не уберёт.`;
+    if (!(await confirmDialog({ text, confirmLabel: 'Забрать', cancelLabel: 'Отмена' }))) return;
+    return mutate(button, '/api/collection/guest', { id: Number(button.dataset.collection), userId: member.id, on: false }, 'Вход в коллекцию забран');
+  }
   if (action === 'month-revoke') {
     const { period, tier } = button.dataset;
     if (!(await confirmDialog({ text: `Забрать ${periodLabel(period)} (${tierLabel(tier)}) у ${member.name}? Из канала это человека не удалит.`, confirmLabel: 'Забрать', cancelLabel: 'Отмена' }))) return;

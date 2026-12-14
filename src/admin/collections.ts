@@ -296,6 +296,64 @@ const personName = (user: {
   [user.first_name, user.last_name].filter(Boolean).join(' ') ||
   (user.username ? `@${user.username}` : `id ${user.id}`);
 
+export interface PersonCollection {
+  collectionId: number;
+  studio: string;
+  source: 'stars' | 'sbp' | 'council';
+  joined: boolean;
+  at: string;
+}
+
+/** В какие коллекции у человека есть вход: купил, перевёл или впустил совет. */
+export async function collectionsOfPerson(userId: number): Promise<PersonCollection[]> {
+  const rows: Array<{
+    collection_id: number;
+    studio: string;
+    source: PersonCollection['source'];
+    joined_at: Date | null;
+    created_at: Date;
+  }> = await db('collection_access as access')
+    .join('collections', 'collections.id', 'access.collection_id')
+    .where('access.user_id', userId)
+    .orderBy('collections.studio')
+    .select(
+      'access.collection_id',
+      'collections.studio',
+      'access.source',
+      'access.joined_at',
+      'access.created_at',
+    );
+  return rows.map((row) => ({
+    collectionId: row.collection_id,
+    studio: row.studio,
+    source: row.source,
+    joined: Boolean(row.joined_at),
+    at: new Date(row.created_at).toISOString(),
+  }));
+}
+
+/** Названия коллекций по платежам: у звёзд связь идёт через выданный доступ, у СБП — в самой заявке. */
+export async function collectionsOfPayments(userId: number): Promise<Record<number, string>> {
+  const [paid, asked]: [
+    Array<{ payment_id: number; studio: string }>,
+    Array<{ id: number; studio: string }>,
+  ] = await Promise.all([
+    db('collection_access as access')
+      .join('collections', 'collections.id', 'access.collection_id')
+      .where('access.user_id', userId)
+      .whereNotNull('access.payment_id')
+      .select('access.payment_id', 'collections.studio'),
+    db('payment_tracking as payment')
+      .join('collections', 'collections.id', 'payment.collection_id')
+      .where('payment.user_id', userId)
+      .select('payment.id', 'collections.studio'),
+  ]);
+  return Object.fromEntries([
+    ...paid.map((row) => [row.payment_id, row.studio] as const),
+    ...asked.map((row) => [row.id, row.studio] as const),
+  ]);
+}
+
 async function readGuests(collectionId: number): Promise<CollectionGuest[]> {
   const rows: Array<{
     user_id: string;

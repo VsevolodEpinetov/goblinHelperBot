@@ -31,6 +31,8 @@ import {
   saveCollection,
   setGuest,
   setFills,
+  collectionsOfPayments,
+  collectionsOfPerson,
 } from './collections';
 import {
   countApplications,
@@ -266,11 +268,13 @@ export function buildRoutes(): Record<string, Handler> {
     'GET /api/member': guarded(async (ctx) => {
       const member = await readMember(idParam(ctx.url));
       if (!member) throw new HttpError(404, 'not_found', 'Человек не найден');
-      const [chats, expulsion] = await Promise.all([
+      const [chats, expulsion, collections, paidCollections] = await Promise.all([
         chatsOfPerson(member.id),
         readExpulsion(member.id),
+        collectionsOfPerson(member.id),
+        collectionsOfPayments(member.id),
       ]);
-      return { body: { ...member, chats, expulsion } };
+      return { body: { ...member, chats, expulsion, collections, paidCollections } };
     }),
 
     /** Выгнать отовсюду. Работает и для того, кого бот не знает: id берётся из состава чата. */
