@@ -23,6 +23,15 @@ import {
   type Access,
 } from './auth';
 import {
+  COLLECTION_STATUSES,
+  createCollection,
+  listCollections,
+  readCollection,
+  requestBuild,
+  saveCollection,
+  setFills,
+} from './collections';
+import {
   countApplications,
   countSbp,
   listApplications,
@@ -92,6 +101,7 @@ const AUDIT_KINDS = [
   'trophies',
   'releases',
   'sharing',
+  'collections',
   'access',
 ] as const;
 
@@ -386,6 +396,51 @@ export function buildRoutes(): Record<string, Handler> {
         ctx.body,
       );
       return { body: { items: await setSharingMark({ actorId: viewer.userId, ...body }) } };
+    }),
+
+    'GET /api/collections': guarded(async () => ({ body: { items: await listCollections() } })),
+
+    'GET /api/collection': guarded(async (ctx) => {
+      const collection = await readCollection(idParam(ctx.url));
+      if (!collection) throw new HttpError(404, 'not_found', 'Коллекция не найдена');
+      return { body: collection };
+    }),
+
+    'POST /api/collection/create': guarded(async (ctx, viewer) => {
+      const body = parse(z.object({ studio: z.string().trim().min(2).max(200) }), ctx.body);
+      return { body: await createCollection({ actorId: viewer.userId, ...body }) };
+    }),
+
+    'POST /api/collection/save': guarded(async (ctx, viewer) => {
+      const body = parse(
+        z.object({
+          id: z.number().int().positive(),
+          status: z.enum(COLLECTION_STATUSES).optional(),
+          archivist: z.string().max(100).nullable().optional(),
+          aliases: z.array(z.string().max(200)).max(20).optional(),
+          autoFill: z.boolean().optional(),
+          listed: z.boolean().optional(),
+        }),
+        ctx.body,
+      );
+      return { body: await saveCollection({ actorId: viewer.userId, ...body }) };
+    }),
+
+    'POST /api/collection/build': guarded(async (ctx, viewer) => {
+      const body = parse(z.object({ id: z.number().int().positive(), on: z.boolean() }), ctx.body);
+      return { body: await requestBuild({ actorId: viewer.userId, ...body }) };
+    }),
+
+    'POST /api/collection/fill': guarded(async (ctx, viewer) => {
+      const body = parse(
+        z.object({
+          id: z.number().int().positive(),
+          periods: z.array(PERIOD).min(1).max(200),
+          on: z.boolean(),
+        }),
+        ctx.body,
+      );
+      return { body: await setFills({ actorId: viewer.userId, ...body }) };
     }),
 
     'GET /api/journal': guarded(async (ctx) => {

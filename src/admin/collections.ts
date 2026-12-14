@@ -1,0 +1,418 @@
+import { db } from '../db/client';
+import { recordAudit } from '../features/audit';
+import { groupMessageUrl } from '../web/data';
+
+import { HttpError } from './http';
+
+/**
+ * Коллекции студий: канал, где лежат все релизы одной студии. Совет ведёт здесь учёт,
+ * видит, каких месяцев логова в коллекции не хватает, ставит их в очередь и просит
+ * агента собрать новую коллекцию. Каналы читает и пополняет агент пайплайна
+ * (см. collections-cli.ts), админка только показывает и ставит задачи.
+ */
+
+export const COLLECTION_STATUSES = ['actual', 'archive', 'frozen', 'working', 'taken'] as const;
+export type CollectionStatus = (typeof COLLECTION_STATUSES)[number];
+export type LairRole = 'creator' | 'admin' | 'member' | 'none';
+export type BuildStatus = 'queued' | 'building' | 'done' | 'failed';
+export type FillStatus = 'queued' | 'copying' | 'done' | 'failed';
+export type FillSource = 'manual' | 'auto' | 'build';
+
+export interface CollectionItem {
+  id: number;
+  studio: string;
+  title: string | null;
+  status: CollectionStatus;
+  archivist: string | null;
+  subscribers: number | null;
+  lairRole: LairRole;
+  canPost: boolean;
+  autoFill: boolean;
+  listed: boolean;
+  hasChannel: boolean;
+  buildStatus: BuildStatus | null;
+  /** Сколько постов-релизов в канале. */
+  releases: number;
+  /** Месяцев логова, которых в коллекции нет. */
+  missing: number;
+  /** Сколько из них уже стоит в очереди. */
+  queued: number;
+  cover: string | null;
+}
+
+export interface CollectionMonth {
+  period: string;
+  /** Паки этого месяца, которые уже лежат в коллекции. */
+  packs: string[];
+  /** Релиз этого месяца в логове. Пусто — в логове его нет. */
+  lair: { releaseId: number; studio: string; tier: string; cover: string | null } | null;
+  fill: { status: FillStatus; source: FillSource; note: string | null } | null;
+}
+
+export interface CollectionCard extends CollectionItem {
+  aliases: string[];
+  lairNames: string[];
+  channelUrl: string | null;
+  buildNote: string | null;
+  scannedAt: string | null;
+  /** Посты вне месяцев: Welcome Pack, награды. */
+  loose: number;
+  months: CollectionMonth[];
+}
+
+interface CollectionRow {
+  id: number;
+  studio: string;
+  aliases: string[];
+  lair_names: string[];
+  title: string | null;
+  chat_id: string | null;
+  status: CollectionStatus;
+  archivist: string | null;
+  subscribers: number | null;
+  lair_role: LairRole;
+  can_post: boolean;
+  auto_fill: boolean;
+  auto_since: Date | null;
+  listed: boolean;
+  build_status: BuildStatus | null;
+  build_note: string | null;
+  scanned_at: Date | null;
+}
+
+interface ItemRow {
+  collection_id: number;
+  period: string | null;
+  pack: string | null;
+  message_id: number;
+  cover: string | null;
+}
+
+interface FillRow {
+  id: number;
+  collection_id: number;
+  period: string;
+  status: FillStatus;
+  source: FillSource;
+  note: string | null;
+}
+
+interface LairReleaseRow {
+  id: number;
+  period: string;
+  studio: string;
+  tier: string;
+  cover: string | null;
+}
+
+/** Имена, под которыми релизы студии лежат в месяцах логова. */
+const namesOf = (row: CollectionRow): string[] => [
+  ...new Set([row.studio, ...row.aliases, ...row.lair_names]),
+];
+
+/** Релизы логова по всем именам сразу: одним запросом на весь список коллекций. */
+async function lairReleases(rows: CollectionRow[]): Promise<Map<string, LairReleaseRow[]>> {
+  const names = [...new Set(rows.flatMap(namesOf))];
+  const byName = new Map<string, LairReleaseRow[]>();
+  if (names.length === 0) return byName;
+  const releases: LairReleaseRow[] = await db('releases')
+    .whereIn('studio', names)
+    .select('id', 'period', 'studio', 'tier', 'cover')
+    .orderBy('period');
+  for (const release of releases) {
+    const list = byName.get(release.studio) ?? [];
+    list.push(release);
+    byName.set(release.studio, list);
+  }
+  return byName;
+}
+
+/** По одному релизу логова на месяц: обычный уровень главнее расширенного. */
+function lairByPeriod(
+  row: CollectionRow,
+  byName: Map<string, LairReleaseRow[]>,
+): Map<string, LairReleaseRow> {
+  const byPeriod = new Map<string, LairReleaseRow>();
+  for (const name of namesOf(row)) {
+    for (const release of byName.get(name) ?? []) {
+      const current = byPeriod.get(release.period);
+      if (!current || (current.tier !== 'regular' && release.tier === 'regular')) {
+        byPeriod.set(release.period, release);
+      }
+    }
+  }
+  return byPeriod;
+}
+
+const OPEN_FILL: ReadonlySet<FillStatus> = new Set(['queued', 'copying']);
+
+function summarize(input: {
+  row: CollectionRow;
+  items: ItemRow[];
+  fills: FillRow[];
+  lair: Map<string, LairReleaseRow>;
+}): CollectionItem {
+  const { row, items, fills, lair } = input;
+  const have = new Set(items.map((item) => item.period).filter(Boolean));
+  const missing = [...lair.keys()].filter((period) => !have.has(period));
+  const open = new Set(fills.filter((fill) => OPEN_FILL.has(fill.status)).map((f) => f.period));
+  const latest = items.reduce<ItemRow | null>(
+    (best, item) => (item.cover && (!best || item.message_id > best.message_id) ? item : best),
+    null,
+  );
+  return {
+    id: row.id,
+    studio: row.studio,
+    title: row.title,
+    status: row.status,
+    archivist: row.archivist,
+    subscribers: row.subscribers,
+    lairRole: row.lair_role,
+    canPost: row.can_post,
+    autoFill: row.auto_fill,
+    listed: row.listed,
+    hasChannel: Boolean(row.chat_id),
+    buildStatus: row.build_status,
+    releases: items.length,
+    missing: row.chat_id ? missing.length : 0,
+    queued: missing.filter((period) => open.has(period)).length,
+    cover: latest?.cover ?? null,
+  };
+}
+
+function groupBy<Row extends { collection_id: number }>(rows: Row[]): Map<number, Row[]> {
+  const groups = new Map<number, Row[]>();
+  for (const row of rows) {
+    const list = groups.get(row.collection_id) ?? [];
+    list.push(row);
+    groups.set(row.collection_id, list);
+  }
+  return groups;
+}
+
+export async function listCollections(): Promise<CollectionItem[]> {
+  const rows: CollectionRow[] = await db('collections').orderBy('studio');
+  const [items, fills, byName] = await Promise.all([
+    db('collection_items').select('collection_id', 'period', 'pack', 'message_id', 'cover'),
+    db('collection_fills').select('id', 'collection_id', 'period', 'status', 'source', 'note'),
+    lairReleases(rows),
+  ]);
+  const itemsOf = groupBy<ItemRow>(items);
+  const fillsOf = groupBy<FillRow>(fills);
+  return rows.map((row) =>
+    summarize({
+      row,
+      items: itemsOf.get(row.id) ?? [],
+      fills: fillsOf.get(row.id) ?? [],
+      lair: lairByPeriod(row, byName),
+    }),
+  );
+}
+
+export async function readCollection(id: number): Promise<CollectionCard | null> {
+  const row: CollectionRow | undefined = await db('collections').where('id', id).first();
+  if (!row) return null;
+  const [items, fills, byName]: [ItemRow[], FillRow[], Map<string, LairReleaseRow[]>] =
+    await Promise.all([
+      db('collection_items').where('collection_id', id).orderBy('message_id'),
+      db('collection_fills').where('collection_id', id),
+      lairReleases([row]),
+    ]);
+  const lair = lairByPeriod(row, byName);
+  const fillOf = new Map(fills.map((fill) => [fill.period, fill]));
+  const periods = [
+    ...new Set([
+      ...lair.keys(),
+      ...items.map((item) => item.period).filter((p): p is string => Boolean(p)),
+    ]),
+  ].sort();
+  const months: CollectionMonth[] = periods.map((period) => {
+    const release = lair.get(period);
+    const fill = fillOf.get(period);
+    return {
+      period,
+      // Пост без названия пака всё равно значит, что месяц в коллекции лежит.
+      packs: items
+        .filter((item) => item.period === period)
+        .map((item) => item.pack ?? 'без названия'),
+      lair: release
+        ? {
+            releaseId: release.id,
+            studio: release.studio,
+            tier: release.tier,
+            cover: release.cover,
+          }
+        : null,
+      fill: fill ? { status: fill.status, source: fill.source, note: fill.note } : null,
+    };
+  });
+  return {
+    ...summarize({ row, items, fills, lair }),
+    aliases: row.aliases,
+    lairNames: row.lair_names,
+    channelUrl: groupMessageUrl(row.chat_id, '1')?.replace(/\/1$/, '') ?? null,
+    buildNote: row.build_note,
+    scannedAt: row.scanned_at ? new Date(row.scanned_at).toISOString() : null,
+    loose: items.filter((item) => !item.period).length,
+    months,
+  };
+}
+
+async function mustRead(id: number): Promise<CollectionRow> {
+  const row: CollectionRow | undefined = await db('collections').where('id', id).first();
+  if (!row) throw new HttpError(404, 'not_found', 'Коллекция не найдена');
+  return row;
+}
+
+export interface SaveCollectionInput {
+  actorId: number;
+  id: number;
+  status?: CollectionStatus;
+  archivist?: string | null;
+  aliases?: string[];
+  autoFill?: boolean;
+  listed?: boolean;
+}
+
+export async function saveCollection(input: SaveCollectionInput): Promise<CollectionCard> {
+  const row = await mustRead(input.id);
+  const patch: Record<string, unknown> = {};
+  if (input.status !== undefined) patch.status = input.status;
+  if (input.archivist !== undefined) patch.archivist = input.archivist?.trim() || null;
+  if (input.aliases !== undefined) {
+    patch.aliases = JSON.stringify([
+      ...new Set(input.aliases.map((name) => name.trim()).filter(Boolean)),
+    ]);
+  }
+  if (input.listed !== undefined) patch.listed = input.listed;
+  if (input.autoFill !== undefined && input.autoFill !== row.auto_fill) {
+    patch.auto_fill = input.autoFill;
+    // Автопополнение касается только релизов, вышедших после включения: старые пробелы
+    // совет докладывает сам, иначе агент разом скопировал бы всю историю.
+    patch.auto_since = input.autoFill ? db.fn.now() : null;
+  }
+  if (Object.keys(patch).length > 0) {
+    await db('collections')
+      .where('id', input.id)
+      .update({ ...patch, updated_at: db.fn.now() });
+    const { actorId, id, ...changes } = input;
+    await recordAudit({
+      actorId,
+      kind: 'collections',
+      action: 'collection.save',
+      target: { type: 'collection', id },
+      detail: { studio: row.studio, ...changes },
+    });
+  }
+  return (await readCollection(input.id)) as CollectionCard;
+}
+
+export async function createCollection(input: {
+  actorId: number;
+  studio: string;
+}): Promise<{ id: number }> {
+  const studio = input.studio.trim();
+  const taken = await db('collections').whereRaw('lower(studio) = ?', [studio.toLowerCase()]);
+  if (taken.length > 0) {
+    throw new HttpError(409, 'exists', 'Такая коллекция уже заведена');
+  }
+  const [created] = await db('collections')
+    .insert({ studio, status: 'taken', lair_names: JSON.stringify([studio]) })
+    .returning('id');
+  const id = Number(typeof created === 'object' ? created.id : created);
+  await recordAudit({
+    actorId: input.actorId,
+    kind: 'collections',
+    action: 'collection.create',
+    target: { type: 'collection', id },
+    detail: { studio },
+  });
+  return { id };
+}
+
+/** Попросить агента собрать коллекцию: он заведёт канал и сложит туда все релизы студии из логова. */
+export async function requestBuild(input: {
+  actorId: number;
+  id: number;
+  on: boolean;
+}): Promise<CollectionCard> {
+  const row = await mustRead(input.id);
+  if (row.chat_id) throw new HttpError(409, 'has_channel', 'У коллекции уже есть канал');
+  if (input.on) {
+    if (row.build_status === 'building') return (await readCollection(row.id)) as CollectionCard;
+    await db('collections')
+      .where('id', row.id)
+      .update({ build_status: 'queued', build_note: null, updated_at: db.fn.now() });
+  } else {
+    if (row.build_status === 'building') {
+      throw new HttpError(409, 'in_work', 'Агент уже собирает коллекцию — просьбу не снять');
+    }
+    await db('collections')
+      .where('id', row.id)
+      .update({ build_status: null, build_note: null, updated_at: db.fn.now() });
+  }
+  await recordAudit({
+    actorId: input.actorId,
+    kind: 'collections',
+    action: input.on ? 'collection.build' : 'collection.build_cancel',
+    target: { type: 'collection', id: row.id },
+    detail: { studio: row.studio },
+  });
+  return (await readCollection(row.id)) as CollectionCard;
+}
+
+/** Поставить месяцы в очередь на копирование в коллекцию или снять их оттуда. */
+export async function setFills(input: {
+  actorId: number;
+  id: number;
+  periods: string[];
+  on: boolean;
+}): Promise<CollectionCard> {
+  const row = await mustRead(input.id);
+  const card = (await readCollection(row.id)) as CollectionCard;
+  if (input.on) {
+    if (!row.chat_id) throw new HttpError(409, 'no_channel', 'У коллекции ещё нет канала');
+    if (!row.can_post) {
+      throw new HttpError(409, 'no_rights', 'Гоблин Шеф не может писать в этот канал');
+    }
+    const missing = new Set(
+      card.months
+        .filter((month) => month.lair && month.packs.length === 0)
+        .map((month) => month.period),
+    );
+    const wanted = input.periods.filter((period) => missing.has(period));
+    if (wanted.length === 0) return card;
+    await db('collection_fills')
+      .insert(
+        wanted.map((period) => ({
+          collection_id: row.id,
+          period,
+          status: 'queued',
+          source: 'manual',
+          created_by: input.actorId,
+        })),
+      )
+      .onConflict(['collection_id', 'period'])
+      .merge({
+        status: db.raw(
+          "case when collection_fills.status = 'copying' then collection_fills.status else 'queued' end",
+        ),
+        note: null,
+        updated_at: db.fn.now(),
+      });
+  } else {
+    await db('collection_fills')
+      .where('collection_id', row.id)
+      .whereIn('period', input.periods)
+      .whereIn('status', ['queued', 'failed'])
+      .delete();
+  }
+  await recordAudit({
+    actorId: input.actorId,
+    kind: 'collections',
+    action: input.on ? 'collection.fill' : 'collection.fill_cancel',
+    target: { type: 'collection', id: row.id },
+    detail: { studio: row.studio, periods: input.periods },
+  });
+  return (await readCollection(row.id)) as CollectionCard;
+}

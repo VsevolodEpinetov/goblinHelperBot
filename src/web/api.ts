@@ -17,6 +17,7 @@ import { isHistoricalPeriod, parsePeriod } from '../shared/period';
 import { computePrice } from '../shared/pricing';
 
 import { readAvatars } from './avatars';
+import { listCollectionTiles, readCollectionShelf } from './collections';
 import {
   currentPeriod,
   ensureUser,
@@ -372,6 +373,21 @@ export function buildRoutes(botToken: string): Record<string, Handler> {
     },
 
     /** Список кикстартеров: что открыто к выкупу и что уже взято. */
+    'GET /api/collections': async ({ bearer }) => {
+      const gate = await withMember(bearer);
+      if (!gate.ok) return gate.reply;
+      return { body: { items: await listCollectionTiles() } };
+    },
+
+    'GET /api/collection': async ({ bearer, url }) => {
+      const gate = await withMember(bearer);
+      if (!gate.ok) return gate.reply;
+      const id = Number(url.searchParams.get('id'));
+      if (!Number.isInteger(id) || id <= 0) return deny('bad_request', 400);
+      const shelf = await readCollectionShelf({ id, userId: gate.session.userId, botToken });
+      return shelf ? { body: shelf } : deny('no_collection', 404);
+    },
+
     'GET /api/kickstarters': async ({ bearer }) => {
       const found = await withGoblin(bearer);
       if (!found) return deny('no_session');

@@ -423,3 +423,8 @@ body.has-nav .screen { padding-bottom: calc(92px + env(safe-area-inset-bottom, 0
   .btn:active, .navbar button:active, .pick:active, .ks:active, .row:active, .month:active,
   .pickframe:active, .pickseal:active, .segmented button:active, .switch:active { transform: none; }
 }
+
+/* --- коллекции --------------------------------------------------------- */
+.collection { width: 100%; text-align: left; color: inherit; font: inherit; cursor: pointer; }
+.collection__title { flex: 1; min-width: 0; }
+.collection__year { margin-top: 6px; padding: 0 2px; font-family: var(--mono); font-size: 11px; letter-spacing: 0.14em; text-transform: uppercase; color: var(--ink-faint); }

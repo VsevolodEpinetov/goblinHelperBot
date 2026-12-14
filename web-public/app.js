@@ -380,6 +380,150 @@
     ]);
   }
 
+  // ---------- коллекции ---------------------------------------------------
+
+  var RELEASES = ['релиз', 'релиза', 'релизов'];
+
+  function openLink(url) {
+    if (tg) tg.openTelegramLink(url);
+    else window.open(url, '_blank');
+  }
+
+  // Поле поиска над списком карточек: card = { hay, node }.
+  function listSearch(cards, options) {
+    var empty = el('div', { class: 'hint', text: options.empty, hidden: '' });
+    var input = el('input', {
+      class: 'seek', type: 'search', placeholder: options.placeholder, 'aria-label': options.placeholder,
+      autocomplete: 'off', enterkeyhint: 'search',
+      oninput: function () {
+        var query = input.value.trim().toLowerCase();
+        var shown = 0;
+        cards.forEach(function (card) {
+          var match = card.hay.indexOf(query) !== -1;
+          card.node.hidden = !match;
+          if (match) shown += 1;
+        });
+        if (options.onFilter) options.onFilter(query);
+        empty.hidden = shown > 0;
+      },
+    });
+    return [input, empty];
+  }
+
+  // Каталог коллекций: все релизы одной студии в одном канале.
+  function renderCollections() {
+    show(el('div', { class: 'center' }, [el('div', {}, [el('div', { class: 'spinner' })])]));
+    api('/api/collections')
+      .then(function (reply) {
+        if (state.tab !== 'collections') return;
+        var cards = reply.items.map(function (collection) {
+          var node = el('button', { class: 'row collection', type: 'button', onclick: function () { openCollection(collection.id); } }, [
+            el('div', { class: 'row__thumb' }, [collection.cover ? el('img', { src: collection.cover, alt: '', loading: 'lazy' }) : el('u')]),
+            el('div', { class: 'collection__title' }, [
+              el('div', { class: 'row__name', text: collection.studio }),
+              el('div', { class: 'row__sub', text: [count(collection.releases, RELEASES), collection.years].filter(Boolean).join(' · ') }),
+            ]),
+          ]);
+          return { hay: collection.studio.toLowerCase(), node: node };
+        });
+        show(el('div', { class: 'stack' }, [
+          el('div', { class: 'panel__head', style: 'padding:0 2px' }, [
+            el('b', { text: 'Коллекции' }),
+            el('span', { text: count(cards.length, ['студия', 'студии', 'студий']) }),
+          ]),
+          el('div', { class: 'hint', text: cards.length
+            ? 'Все релизы одной студии в одном канале. Коллекции закрытые: что внутри, видно всем, а доступ выдаёт совет логова.'
+            : 'Коллекций пока нет: совет ещё собирает первые.' }),
+        ].concat(cards.length >= SEARCH_FROM ? listSearch(cards, { placeholder: 'Найти студию', empty: 'Такой коллекции нет.' }) : [])
+          .concat(cards.map(function (card) { return card.node; }))));
+      })
+      .catch(function (err) {
+        show(message('Не открылось', lockedText(err, 'Коллекции открываются после оплаты текущего месяца.')));
+      });
+  }
+
+  function openCollection(id) {
+    state.tab = 'collection';
+    window.scrollTo(0, 0);
+    show(el('div', { class: 'center' }, [el('div', {}, [el('div', { class: 'spinner' })])]));
+    api('/api/collection?id=' + encodeURIComponent(id))
+      .then(renderCollection)
+      .catch(function (err) {
+        show(message('Не открылось', (err && err.message) || 'коллекция не отдалась'));
+      });
+    renderNav();
+  }
+
+  function collectionEntry(entry) {
+    return el('div', { class: 'panel cut' }, [
+      el('div', { class: 'panel__in' }, [
+        el('div', { class: 'release__head' }, [
+          entry.cover ? el('img', { class: 'release__cover', src: entry.cover, alt: '', loading: 'lazy' }) : null,
+          el('div', { class: 'release__title' }, [
+            el('div', { class: 'row__name', text: entry.pack || entry.month || 'Релиз' }),
+            entry.pack && entry.month ? el('div', { class: 'row__sub', text: entry.month }) : null,
+          ]),
+          entry.url
+            ? el('button', { class: 'btn btn--ghost btn--sm release__open', text: 'В канале', onclick: function () { openLink(entry.url); } })
+            : null,
+        ]),
+      ]),
+    ]);
+  }
+
+  function renderCollection(collection) {
+    if (state.tab !== 'collection') return;
+    var groups = [];
+    collection.entries.forEach(function (entry) {
+      var title = entry.year || 'Вне месяцев';
+      var last = groups[groups.length - 1];
+      if (!last || last.title !== title) {
+        last = { title: title, head: el('div', { class: 'collection__year', text: title }), cards: [] };
+        groups.push(last);
+      }
+      last.cards.push({ hay: ((entry.pack || '') + ' ' + (entry.month || '')).toLowerCase(), node: collectionEntry(entry) });
+    });
+    var cards = groups.reduce(function (all, group) { return all.concat(group.cards); }, []);
+    var nodes = [
+      el('button', {
+        class: 'btn btn--ghost btn--sm cut-s',
+        text: '« Назад к коллекциям',
+        onclick: function () { state.tab = 'collections'; window.scrollTo(0, 0); draw(); },
+      }),
+      el('div', { class: 'panel cut' }, [
+        el('div', { class: 'panel__in' }, [
+          el('div', { class: 'panel__head' }, [
+            el('b', { text: collection.studio }),
+            el('span', { text: count(collection.entries.length, RELEASES) }),
+          ]),
+          collection.member
+            ? el('button', { class: 'btn cut-s', text: 'Открыть канал коллекции', onclick: function () { openLink(collection.channelUrl); } })
+            : el('div', { class: 'stack' }, [
+                el('span', { class: 'stencil stencil--lock', text: 'закрытая' }),
+                el('div', { class: 'hint', text: 'Ты не состоишь в канале этой коллекции. Доступ выдаёт совет логова, а что внутри, видно ниже.' }),
+              ]),
+        ]),
+      ]),
+    ];
+    if (cards.length >= SEARCH_FROM) {
+      nodes = nodes.concat(listSearch(cards, {
+        placeholder: 'Найти релиз',
+        empty: 'Такого релиза в коллекции нет.',
+        // Заголовок года без единой видимой карточки тоже прячем.
+        onFilter: function () {
+          groups.forEach(function (group) {
+            group.head.hidden = group.cards.every(function (card) { return card.node.hidden; });
+          });
+        },
+      }));
+    }
+    groups.forEach(function (group) {
+      nodes.push(group.head);
+      group.cards.forEach(function (card) { nodes.push(card.node); });
+    });
+    show(el('div', { class: 'stack' }, nodes));
+  }
+
   // Покупка: сервер отдаёт ссылку-инвойс, телеграм открывает окно оплаты.
   // Доступ выдаёт бот по successful_payment — поэтому после «paid» перечитываем
   // своё состояние, а не верим клиенту.
@@ -1251,7 +1395,7 @@
 
     var ids = ['shelf', 'sheet'];
     // Инвентарь и кикстартеры — часть логова, открываются после первой оплаты.
-    if (state.me.paidCurrent) ids.push('bag', 'kickstarters');
+    if (state.me.paidCurrent) ids.push('collections', 'bag', 'kickstarters');
     var key = ids.join(',');
 
     if (old && old.getAttribute('data-tabs') === key) {
@@ -1261,7 +1405,7 @@
       return;
     }
     if (old) old.remove();
-    var labels = { shelf: 'Архивы', sheet: 'Профиль', bag: 'Инвентарь', kickstarters: 'Кикстартеры' };
+    var labels = { shelf: 'Архивы', sheet: 'Профиль', collections: 'Коллекции', bag: 'Инвентарь', kickstarters: 'Кикстартеры' };
     // Панель закреплена внизу экрана: на длинной странице до неё не надо долистывать.
     document.body.classList.add('has-nav');
     document.body.appendChild(el('nav', { class: 'navbar', 'data-tabs': key }, ids.map(function (id) {
@@ -1271,7 +1415,7 @@
 
   // Месяц и рейды открываются из архивов — внутри них подсвечены «Архивы».
   function navSection() {
-    return { month: 'shelf', raids: 'shelf', raid: 'shelf' }[state.tab] || state.tab;
+    return { month: 'shelf', raids: 'shelf', raid: 'shelf', collection: 'collections' }[state.tab] || state.tab;
   }
 
   function tabButton(id, label) {
@@ -1304,6 +1448,7 @@
     if (state.tab === 'sheet') renderSheet();
     else if (state.tab === 'bag') renderBag();
     else if (state.tab === 'kickstarters') renderKickstarters();
+    else if (state.tab === 'collections') renderCollections();
     else if (state.tab === 'raids') renderRaids();
     else renderShelf();
     renderNav();

@@ -18,9 +18,10 @@ export type AuditKind =
   | 'trophies'
   | 'releases'
   | 'sharing'
+  | 'collections'
   | 'access';
 
-export type AuditTargetType = 'member' | 'month' | 'council' | 'release';
+export type AuditTargetType = 'member' | 'month' | 'council' | 'release' | 'collection';
 
 export interface AuditEntryInput {
   /** NULL — действие агента или самой системы. */

@@ -3,6 +3,7 @@ import { ApiError, get, post } from './api.js';
 import { GRANTABLE_ROLES, ROLE_LABELS, ROLE_RANK, TROPHY_TITLES, capital, grantChoices, params, periodLabel, rub, tierLabel } from './format.js';
 import { COLLAGE_LIMIT, buildCover, toJpeg } from './cover.js';
 import { SHARING_SHELL, applyMarks, loadSharing, mountSharing, sharing, snapshotStatus, studioDrawer, toggledSources } from './sharing.js';
+import { collectionDrawer, collectionsTable, collectionsView } from './collections.js';
 import {
   applicationDrawer,
   applicationsView,
@@ -39,6 +40,7 @@ const SECTIONS = [
       { key: 'months', label: 'Месяцы и чаты', icon: 'calendar', count: (counts) => counts.months, attn: true },
       { key: 'releases', label: 'Релизы', icon: 'package' },
       { key: 'sharing', label: 'Шеринг', icon: 'grid-3x3' },
+      { key: 'collections', label: 'Коллекции', icon: 'archive' },
     ],
   },
   { title: 'Совет', items: [{ key: 'journal', label: 'Журнал', icon: 'history' }] },
@@ -150,6 +152,7 @@ function listPath(tab) {
   if (tab === 'members') return '/api/members';
   if (tab === 'months') return '/api/months';
   if (tab === 'releases') return '/api/releases';
+  if (tab === 'collections') return '/api/collections';
   if (tab === 'journal') {
     const kind = query.get('kind');
     return `/api/journal${kind && kind !== 'all' ? `?kind=${kind}` : ''}`;
@@ -162,6 +165,7 @@ function drawerPath(tab, id) {
   if (tab === 'sbp') return `/api/sbp/item?id=${id}`;
   if (tab === 'members') return `/api/member?id=${id}`;
   if (tab === 'releases') return `/api/release?id=${id}`;
+  if (tab === 'collections') return `/api/collection?id=${id}`;
   return null;
 }
 
@@ -244,6 +248,7 @@ function bodyMarkup(tab, data) {
   if (tab === 'members') return membersView();
   if (tab === 'months') return monthsView(data);
   if (tab === 'releases') return releasesView(data);
+  if (tab === 'collections') return collectionsView(data);
   if (tab === 'journal') return journalView({ items: data.items, more: data.items.length >= 100 && !data.exhausted });
   return '';
 }
@@ -291,10 +296,16 @@ function renderBody(tab) {
   }
   // Список участников рисуется отдельно от панели поиска, иначе поле теряет фокус на каждой букве.
   const query = params();
-  const key = `${tab}|${path}|${query.get('filter')}|${tab === 'members' ? '' : query.get('id')}|${JSON.stringify(data).length}`;
-  if (key !== renderedBodyKey || tab !== 'members') patch(body, bodyMarkup(tab, data));
+  // У коллекций то же самое: в панели живут поиск и поле новой студии.
+  const ownTable = tab === 'members' || tab === 'collections';
+  const key = `${tab}|${path}|${tab === 'collections' ? '' : query.get('filter')}|${ownTable ? '' : query.get('id')}|${tab === 'collections' ? '' : JSON.stringify(data).length}`;
+  if (key !== renderedBodyKey || !ownTable) patch(body, bodyMarkup(tab, data));
   renderedBodyKey = key;
   if (tab === 'members') patch(document.getElementById('members-table'), membersTable(data));
+  if (tab === 'collections') {
+    patch(document.getElementById('collections-table'), collectionsTable(data));
+    for (const chip of body.querySelectorAll('[data-filter="filter"]')) chip.setAttribute('aria-pressed', String(chip.dataset.value === (query.get('filter') ?? 'all')));
+  }
   return data;
 }
 
@@ -316,6 +327,7 @@ function drawerMarkup(tab, id, listData) {
     return { wide: tab !== 'applications', markup: html`<div class="ops-drawer-body">${skeleton}</div>` };
   }
   if (tab === 'releases') return { wide: true, markup: releaseDrawer(data, state.cover) };
+  if (tab === 'collections') return { wide: true, markup: collectionDrawer(data) };
   if (tab === 'applications') return { wide: false, markup: applicationDrawer(data) };
   if (tab === 'sbp') return { wide: true, markup: sbpDrawer(data) };
   if (tab === 'members') {
@@ -467,6 +479,8 @@ async function mutate(control, path, payload, doneText) {
   else await run();
 }
 
+const saveCollection = (control, changes, doneText) => mutate(control, '/api/collection/save', { id: Number(params().get('id')), ...changes }, doneText);
+
 const openMember = () => cache.get(drawerPath('members', params().get('id')));
 const openItem = (tab) => cache.get(drawerPath(tab, params().get('id')));
 
@@ -508,6 +522,28 @@ async function runAction(button) {
     return showLogin();
   }
   if (action === 'journal-more') return loadMoreJournal(button);
+
+  if (action === 'collection-create') {
+    const input = document.getElementById('collection-new');
+    const studio = input.value.trim();
+    if (studio.length < 2) return input.focus();
+    return mutate(button, '/api/collection/create', { studio }, (created) => {
+      input.value = '';
+      navigate({ id: created.id, filter: null, q: null });
+      return 'Коллекция заведена: канала у неё пока нет';
+    });
+  }
+  if (action === 'collection-build' || action === 'collection-build-cancel') {
+    const on = action === 'collection-build';
+    const item = openItem('collections');
+    if (on && !(await confirmDialog({ text: `Собрать коллекцию «${item.studio}» агентом? Он заведёт новый канал и скопирует туда релизы студии из логова.`, confirmLabel: 'Собрать', cancelLabel: 'Отмена' }))) return;
+    return mutate(button, '/api/collection/build', { id: item.id, on }, on ? 'Сборка в очереди: агент возьмёт её в ближайший час' : 'Просьба о сборке снята');
+  }
+  if (action === 'collection-fill-all') {
+    const item = openItem('collections');
+    const periods = item.months.filter((month) => month.lair && !month.packs.length && (!month.fill || month.fill.status === 'failed')).map((month) => month.period);
+    return mutate(button, '/api/collection/fill', { id: item.id, periods, on: true }, `В очереди на копирование: ${periods.length}`);
+  }
 
   if (action === 'application-approve' || action === 'application-reject') {
     const item = openItem('applications');
@@ -650,7 +686,7 @@ async function loadMoreJournal(button) {
 
 // --- события ----------------------------------------------------------------
 
-const JOURNAL_TABS = { member: 'members', month: 'months', release: 'releases' };
+const JOURNAL_TABS = { member: 'members', month: 'months', release: 'releases', collection: 'collections' };
 
 document.addEventListener('click', async (event) => {
   const target = event.target;
@@ -673,6 +709,16 @@ document.addEventListener('click', async (event) => {
   if (shareSource) return navigate({ src: toggledSources(shareSource.dataset.shareSource) }, { replace: true });
   const shareToggle = target.closest('[data-share-toggle]');
   if (shareToggle) return navigate({ [shareToggle.dataset.shareToggle]: shareToggle.getAttribute('aria-pressed') === 'true' ? null : '1' }, { replace: true });
+  const collectionStatus = target.closest('[data-collection-status]');
+  if (collectionStatus) return saveCollection(collectionStatus, { status: collectionStatus.dataset.collectionStatus }, 'Статус сохранён');
+  const collectionToggle = target.closest('[data-collection-toggle]');
+  if (collectionToggle) return saveCollection(collectionToggle, { [collectionToggle.dataset.collectionToggle]: collectionToggle.getAttribute('aria-pressed') !== 'true' }, 'Сохранено');
+  const collectionFill = target.closest('[data-collection-fill]');
+  if (collectionFill) {
+    const on = collectionFill.getAttribute('aria-pressed') !== 'true';
+    const period = collectionFill.dataset.collectionFill;
+    return mutate(collectionFill, '/api/collection/fill', { id: Number(params().get('id')), periods: [period], on }, on ? `В очереди: ${periodLabel(period)}` : 'Снято с очереди');
+  }
   const subButton = target.closest('[data-sub]');
   if (subButton) return navigate({ sub: subButton.dataset.sub }, { replace: true });
   const tierButton = target.closest('[data-grant-tier]');
@@ -715,6 +761,15 @@ document.addEventListener('input', (event) => {
     mountSharing({ selected: next.get('id'), month: next.get('month') });
     return;
   }
+  if (event.target.id === 'collection-search') {
+    const next = params();
+    if (event.target.value) next.set('q', event.target.value);
+    else next.delete('q');
+    history.replaceState(null, '', `?${next}`);
+    const data = cache.get('/api/collections');
+    if (data) patch(document.getElementById('collections-table'), collectionsTable(data));
+    return;
+  }
   if (event.target.id !== 'member-search') return;
   const next = params();
   if (event.target.value) next.set('q', event.target.value);
@@ -726,6 +781,8 @@ document.addEventListener('input', (event) => {
 
 document.addEventListener('change', (event) => {
   if (event.target.id === 'cover-file') pickCoverFile(event.target);
+  if (event.target.id === 'collection-archivist') saveCollection(null, { archivist: event.target.value.trim() || null }, 'Архивариус сохранён');
+  if (event.target.id === 'collection-aliases') saveCollection(null, { aliases: event.target.value.split(',').map((name) => name.trim()).filter(Boolean) }, 'Имена сохранены: агент сверит их с логовом в ближайший час');
 });
 
 document.addEventListener('keydown', (event) => {

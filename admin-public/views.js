@@ -706,6 +706,7 @@ export const JOURNAL_KINDS = [
   ['trophies', 'Трофеи'],
   ['releases', 'Релизы'],
   ['sharing', 'Шеринг'],
+  ['collections', 'Коллекции'],
   ['access', 'Входы'],
 ];
 
@@ -729,6 +730,15 @@ export function journalAction(entry) {
     'release.cover_post': 'Заменил обложку в посте',
     'sharing.mark': 'Пометил доложить',
     'sharing.unmark': 'Снял пометку «доложить»',
+    'collection.create': 'Завёл коллекцию',
+    'collection.save': 'Поправил коллекцию',
+    'collection.build': 'Попросил собрать коллекцию',
+    'collection.build_cancel': 'Снял просьбу о сборке',
+    'collection.built': 'Собрал коллекцию',
+    'collection.fill': 'Поставил месяцы в очередь',
+    'collection.fill_cancel': 'Снял месяцы с очереди',
+    'collection.filled': 'Доложил месяц в коллекцию',
+    'collection.fill_failed': 'Не смог доложить месяц',
     'access.login': 'Вошёл в админку',
   };
   return labels[entry.action] ?? entry.action;
@@ -763,6 +773,14 @@ export function journalDetail(entry) {
     case 'sharing.mark':
     case 'sharing.unmark':
       return `${detail.studio} · ${month(detail.period, detail.tier)}`;
+    case 'collection.fill':
+    case 'collection.fill_cancel':
+      return (detail.periods ?? []).map((period) => periodLabel(period)).join(', ');
+    case 'collection.filled':
+    case 'collection.fill_failed':
+      return `${capital(periodLabel(detail.period))}${detail.note ? ` · ${detail.note}` : ''}`;
+    case 'collection.built':
+      return `месяцев в очереди: ${detail.months}`;
     case 'release.cover':
     case 'release.cover_post':
       return `${capital(periodLabel(detail.period))}${{ collage: ' · коллаж из кадров', frame: ' · кадр релиза' }[detail.source] ?? ''}${{ failed: ' · пост остался прежним', none: ' · поста в канале нет' }[detail.post] ?? ''}`;
@@ -775,6 +793,7 @@ function journalTarget(entry) {
   if (!entry.target) return '';
   if (entry.target.type === 'month') return capital(periodLabel(entry.target.id));
   if (entry.target.type === 'release') return entry.detail.studio ?? `релиз ${entry.target.id}`;
+  if (entry.target.type === 'collection') return entry.detail.studio ?? `коллекция ${entry.target.id}`;
   return entry.target.name ?? `id ${entry.target.id}`;
 }
 
