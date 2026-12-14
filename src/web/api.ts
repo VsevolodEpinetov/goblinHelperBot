@@ -12,6 +12,7 @@ import {
 } from '../features/raids/service';
 import { chooseScroll, SCROLLS, type ScrollKind } from '../features/scrolls/rewards';
 import { basePrice, isTestUser, oldBasePrice } from '../features/subscriptions/pricing';
+import { canPayViaSbp } from '../shared/achievements';
 import { TIERS } from '../shared/loyalty-config';
 import { isHistoricalPeriod, parsePeriod } from '../shared/period';
 import { computePrice } from '../shared/pricing';
@@ -73,7 +74,9 @@ const isScrollKind = (id: string): id is ScrollKind => id in SCROLLS;
  * клиент присылает только «какой месяц», но никогда «мне можно» или «сколько стоит».
  */
 
-type MemberGate = { ok: true; session: Session; staff: boolean } | { ok: false; reply: JsonReply };
+type MemberGate =
+  | { ok: true; session: Session; staff: boolean; sbp: boolean }
+  | { ok: false; reply: JsonReply };
 
 const deny = (reason: string, status = 401): JsonReply => ({ status, body: { error: reason } });
 
@@ -109,7 +112,12 @@ export function buildRoutes(botToken: string): Record<string, Handler> {
     if (!found.goblin.approved || !found.goblin.paidCurrent) {
       return { ok: false, reply: deny('locked', 403) };
     }
-    return { ok: true, session: found.session, staff: isStaff(found.goblin.roles) };
+    return {
+      ok: true,
+      session: found.session,
+      staff: isStaff(found.goblin.roles),
+      sbp: canPayViaSbp(found.goblin.achievements),
+    };
   }
 
   function priceFor(input: {
@@ -396,7 +404,7 @@ export function buildRoutes(botToken: string): Record<string, Handler> {
     'GET /api/collections': async ({ bearer }) => {
       const gate = await withMember(bearer);
       if (!gate.ok) return gate.reply;
-      return { body: { items: await listCollectionTiles() } };
+      return { body: { items: await listCollectionTiles({ sbp: gate.sbp }) } };
     },
 
     'GET /api/collection': async ({ bearer, url }) => {
@@ -408,6 +416,7 @@ export function buildRoutes(botToken: string): Record<string, Handler> {
         id,
         userId: gate.session.userId,
         staff: gate.staff,
+        sbp: gate.sbp,
         botToken,
       });
       return shelf ? { body: shelf } : deny('no_collection', 404);
@@ -420,7 +429,13 @@ export function buildRoutes(botToken: string): Record<string, Handler> {
       const id = readId(body);
       if (!id) return deny('bad_request', 400);
       return doorReply(
-        await enterCollection({ id, userId: gate.session.userId, staff: gate.staff, botToken }),
+        await enterCollection({
+          id,
+          userId: gate.session.userId,
+          staff: gate.staff,
+          sbp: gate.sbp,
+          botToken,
+        }),
       );
     },
 
@@ -431,7 +446,13 @@ export function buildRoutes(botToken: string): Record<string, Handler> {
       const id = readId(body);
       if (!id) return deny('bad_request', 400);
       return doorReply(
-        await buyCollection({ id, userId: gate.session.userId, staff: gate.staff, botToken }),
+        await buyCollection({
+          id,
+          userId: gate.session.userId,
+          staff: gate.staff,
+          sbp: gate.sbp,
+          botToken,
+        }),
       );
     },
 

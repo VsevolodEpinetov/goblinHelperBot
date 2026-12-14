@@ -76,7 +76,7 @@ async function precheckoutRejectionReason(
               pending: await countPendingSeats(db, collection.id),
             })
           : null;
-      switch (saleRefusal({ collection, owned, left })) {
+      switch (saleRefusal({ collection, price: collection?.priceStars ?? null, owned, left })) {
         case 'already_owned':
           return 'Доступ в эту коллекцию у тебя уже есть — второй раз не продаем.';
         case 'sold_out':

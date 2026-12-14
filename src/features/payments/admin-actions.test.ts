@@ -288,7 +288,7 @@ describe('payments.admin-actions sbp:reject', () => {
     expect(claim!.steps).toEqual([
       { method: 'where', args: [{ id: 5, status: 'pending' }] },
       { method: 'update', args: [{ status: 'failed' }] },
-      { method: 'returning', args: [['user_id', 'period', 'subscription_type']] },
+      { method: 'returning', args: [['user_id', 'period', 'subscription_type', 'collection_id']] },
     ]);
     expect(ctx.telegram.sendMessage).toHaveBeenCalledWith(
       7,

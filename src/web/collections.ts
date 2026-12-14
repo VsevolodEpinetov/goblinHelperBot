@@ -26,8 +26,10 @@ export interface CollectionTile {
   releases: number;
   /** Годы первого и последнего релиза — подпись «2021–2026». */
   years: string | null;
-  /** Цена доступа в звёздах; пусто — коллекция не продаётся. */
+  /** Цена доступа в звёздах; пусто — за звёзды не продаётся. */
   price: number | null;
+  /** Цена в рублях; видна только тем, кому открыт перевод по СБП. */
+  priceRub: number | null;
 }
 
 /**
@@ -55,6 +57,9 @@ export interface CollectionShelf {
   member: boolean;
   access: CollectionAccess;
   price: number | null;
+  priceRub: number | null;
+  /** Ссылка в бота, где принимают скрин перевода; пусто — перевод этому человеку не открыт. */
+  sbpUrl: string | null;
   /** Сколько мест осталось; пусто — потолка нет или коллекция не продаётся. */
   seatsLeft: number | null;
   channelUrl: string | null;
@@ -95,13 +100,16 @@ export function sortEntries<Row extends { period: string | null; message_id: num
   });
 }
 
-export async function listCollectionTiles(): Promise<CollectionTile[]> {
-  const collections: Array<{ id: number; studio: string; price_stars: number | null }> = await db(
-    'collections',
-  )
+export async function listCollectionTiles(input: { sbp: boolean }): Promise<CollectionTile[]> {
+  const collections: Array<{
+    id: number;
+    studio: string;
+    price_stars: number | null;
+    price_rub: number | null;
+  }> = await db('collections')
     .where('listed', true)
     .whereNotNull('chat_id')
-    .select('id', 'studio', 'price_stars')
+    .select('id', 'studio', 'price_stars', 'price_rub')
     .orderBy('studio');
   if (collections.length === 0) return [];
   const items: ItemRow[] = await db('collection_items')
@@ -125,6 +133,7 @@ export async function listCollectionTiles(): Promise<CollectionTile[]> {
         releases: own.length,
         years: yearsLabel(own.map((item) => item.period)),
         price: collection.price_stars,
+        priceRub: input.sbp ? collection.price_rub : null,
       },
     ];
   });
@@ -188,6 +197,21 @@ async function botCall<Result>(input: {
   return reply.result;
 }
 
+let botName: string | null = null;
+
+/** Ссылка в бота на приём скрина перевода: в мини-апке чата нет, скрин принимает бот. */
+async function sbpLink(input: { botToken: string; collectionId: number }): Promise<string | null> {
+  try {
+    botName ??= (
+      await botCall<{ username: string }>({ botToken: input.botToken, method: 'getMe', body: {} })
+    ).username;
+    return `https://t.me/${botName}?start=colsbp_${input.collectionId}`;
+  } catch (err) {
+    logger.warn({ err }, 'collections: имя бота не узнать');
+    return null;
+  }
+}
+
 const DOOR_TTL_MS = 10 * 60 * 1000;
 const doorCache = new Map<string, { open: boolean; at: number }>();
 
@@ -237,6 +261,8 @@ async function standingOf(input: {
   id: number;
   userId: number;
   staff: boolean;
+  /** Открыт ли человеку перевод по СБП. */
+  sbp: boolean;
   botToken: string;
 }): Promise<Standing | null> {
   const found = await findSaleCollection(db, input.id);
@@ -255,7 +281,7 @@ async function standingOf(input: {
   if (owned) return { collection, member, access: 'granted', seatsLeft: null };
 
   let left: number | null = null;
-  if (collection.priceStars && collection.seatLimit !== null) {
+  if ((collection.priceStars || collection.priceRub) && collection.seatLimit !== null) {
     try {
       left = seatsLeft({
         seatLimit: collection.seatLimit,
@@ -268,7 +294,9 @@ async function standingOf(input: {
       left = 0;
     }
   }
-  const refusal = saleRefusal({ collection, owned, left });
+  // Купить можно тем способом, у которого есть цена: звёздами или, кому открыт перевод, рублями.
+  const price = collection.priceStars ?? (input.sbp ? collection.priceRub : null);
+  const refusal = saleRefusal({ collection, price, owned, left });
   const access: CollectionAccess =
     refusal === null ? 'buy' : refusal === 'sold_out' ? 'soldOut' : 'closed';
   return { collection, member, access, seatsLeft: left };
@@ -278,6 +306,8 @@ export async function readCollectionShelf(input: {
   id: number;
   userId: number;
   staff: boolean;
+  /** Открыт ли человеку перевод по СБП. */
+  sbp: boolean;
   botToken: string;
 }): Promise<CollectionShelf | null> {
   const standing = await standingOf(input);
@@ -291,6 +321,11 @@ export async function readCollectionShelf(input: {
     member,
     access: standing.access,
     price: forSale ? collection.priceStars : null,
+    priceRub: forSale && input.sbp ? collection.priceRub : null,
+    sbpUrl:
+      standing.access === 'buy' && input.sbp && collection.priceRub
+        ? await sbpLink({ botToken: input.botToken, collectionId: collection.id })
+        : null,
     seatsLeft: forSale ? standing.seatsLeft : null,
     channelUrl: member ? groupMessageUrl(collection.chatId, '1') : null,
     entries: sortEntries(items).map((item) => ({
@@ -312,6 +347,8 @@ export async function enterCollection(input: {
   id: number;
   userId: number;
   staff: boolean;
+  /** Открыт ли человеку перевод по СБП. */
+  sbp: boolean;
   botToken: string;
 }): Promise<DoorReply> {
   const standing = await standingOf(input);
@@ -345,6 +382,8 @@ export async function buyCollection(input: {
   id: number;
   userId: number;
   staff: boolean;
+  /** Открыт ли человеку перевод по СБП. */
+  sbp: boolean;
   botToken: string;
 }): Promise<DoorReply> {
   const standing = await standingOf(input);

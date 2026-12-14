@@ -1,4 +1,5 @@
 import { ago, classes, clock, fullTime, html, icon, number, raw } from './ops.js';
+import { memberChats } from './rosters.js';
 import {
   COUNCIL_ROLES,
   DATE,
@@ -74,7 +75,7 @@ export function deskView(data) {
               : html`<div class="ops-tr clickable" data-open-tab="sbp" data-open-id="${item.id}">
                   <span class="ops-status warn">${icon('banknote')}СБП</span>
                   ${userCell(item.person)}
-                  <span class="t2">${capital(periodLabel(item.period))}, ${tierLabel(item.tier)} · <span class="num">${rub(item.amount)}</span></span>
+                  <span class="t2">${sbpSubject(item)} · <span class="num">${rub(item.amount)}</span></span>
                   <span class="right">${waitingTime(item.at)}</span>
                 </div>`,
           )
@@ -186,7 +187,7 @@ export function sbpView(data) {
             (item) => html`<div class="${classes('ops-tr clickable', item.id === openId && 'is-selected')}" data-open-id="${item.id}">
               <span class="num t3">${item.id}</span>
               ${userCell(item.person)}
-              ${narrow ? '' : html`<span class="t2">${capital(periodLabel(item.period))}, ${tierLabel(item.tier)}</span>`}
+              ${narrow ? '' : html`<span class="t2 ops-ellipsis">${sbpSubject(item)}</span>`}
               <span class="num right">${item.amount ? rub(item.amount) : '—'}</span>
               ${narrow ? '' : html`<span class="right">${pending ? waitingTime(item.at) : html`<span class="num t3">${clock(item.at)}</span>`}</span>`}
             </div>`,
@@ -195,9 +196,14 @@ export function sbpView(data) {
     </div>`;
 }
 
+/** За что перевод: месяц с уровнем или коллекция. */
+function sbpSubject(item) {
+  return item.collection ? `Коллекция «${item.collection}»` : `${capital(periodLabel(item.period))}, ${tierLabel(item.tier)}`;
+}
+
 export function sbpDrawer(item) {
   const pending = item.status === 'pending';
-  const duplicate = item.owned.includes('plus') || (item.tier === 'regular' && item.owned.includes('regular'));
+  const duplicate = item.collection ? item.ownsCollection : item.owned.includes('plus') || (item.tier === 'regular' && item.owned.includes('regular'));
   const upgrade = !duplicate && item.tier === 'plus' && item.owned.includes('regular');
   return html`<div class="ops-drawer-head">
       <div class="grow">
@@ -210,11 +216,11 @@ export function sbpDrawer(item) {
     <div class="ops-drawer-body">
       ${pending ? '' : item.status === 'closed' ? closedLine(item) : decidedLine(item, 'Зачтён', 'Не зачтён', 'completed')}
       ${duplicate && pending
-        ? html`<span class="ops-status danger">${icon('circle-alert')}${capital(periodLabel(item.period))} у человека уже открыт — зачесть нельзя, перевод вернуть руками</span>`
+        ? html`<span class="ops-status danger">${icon('circle-alert')}${item.collection ? 'Вход в коллекцию у человека уже есть' : `${capital(periodLabel(item.period))} у человека уже открыт`} — зачесть нельзя, перевод вернуть руками</span>`
         : ''}
       <dl class="kv">
         <dt>Ждём сумму</dt><dd><span class="num strong">${item.amount ? rub(item.amount) : 'не задана'}</span></dd>
-        <dt>Месяц</dt><dd>${capital(periodLabel(item.period))}, ${tierLabel(item.tier)}${upgrade ? html` <span class="t3">· обычный уже есть</span>` : ''}${item.kind === 'old' ? html` <span class="t3">· старый архив</span>` : ''}</dd>
+        <dt>${item.collection ? 'Коллекция' : 'Месяц'}</dt><dd>${item.collection ?? `${capital(periodLabel(item.period))}, ${tierLabel(item.tier)}`}${upgrade ? html` <span class="t3">· обычный уже есть</span>` : ''}${item.kind === 'old' ? html` <span class="t3">· старый архив</span>` : ''}</dd>
         <dt>Прислал</dt><dd>${fullTime(item.at)}</dd>
       </dl>
       <div class="stack">
@@ -313,6 +319,7 @@ const MEMBER_TABS = [
   ['months', 'Месяцы'],
   ['rewards', 'Свитки и трофеи'],
   ['payments', 'Платежи'],
+  ['chats', 'Чаты'],
   ['journal', 'Журнал'],
 ];
 
@@ -342,6 +349,7 @@ function memberSection(member, sub, context) {
   if (sub === 'months') return memberMonths(member, context);
   if (sub === 'rewards') return memberRewards(member, context);
   if (sub === 'payments') return memberPayments(member);
+  if (sub === 'chats') return memberChats(member.chats ?? []);
   if (sub === 'journal') {
     if (!context.journal) return html`<div class="ops-loading"><div class="ops-skeleton"></div><div class="ops-skeleton"></div></div>`;
     return context.journal.length
@@ -717,7 +725,7 @@ export function journalAction(entry) {
     'application.reject': 'Отклонил заявку',
     'sbp.confirm': 'Зачёл перевод СБП',
     'sbp.reject': 'Не зачёл перевод СБП',
-    'sbp.already_owned': 'Перевод не зачтён: месяц уже оплачен',
+    'sbp.already_owned': 'Перевод не зачтён: доступ уже есть',
     'sbp.close': 'Закрыл перевод без сообщения',
     'role.grant': role === 'banned' ? 'Заблокировал' : 'Выдал роль',
     'role.remove': role === 'banned' ? 'Разблокировал' : 'Снял роль',
@@ -754,11 +762,11 @@ export function journalDetail(entry) {
     case 'application.reject':
       return `заявка №${detail.applicationId}`;
     case 'sbp.confirm':
-      return `№${detail.paymentId} · ${month(detail.period, detail.tier)}${detail.amount ? ` · ${rub(detail.amount)}` : ''}`;
+      return `№${detail.paymentId} · ${detail.collection ? `коллекция «${detail.collection}»` : month(detail.period, detail.tier)}${detail.amount ? ` · ${rub(detail.amount)}` : ''}`;
     case 'sbp.reject':
     case 'sbp.close':
     case 'sbp.already_owned':
-      return `№${detail.paymentId} · ${month(detail.period, detail.tier)}`;
+      return `№${detail.paymentId} · ${detail.collection ? `коллекция «${detail.collection}»` : month(detail.period, detail.tier)}`;
     case 'role.grant':
     case 'role.remove':
       return detail.role === 'banned' ? '' : `${ROLE_LABELS[detail.role] ?? detail.role} (${detail.role})`;

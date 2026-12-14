@@ -158,13 +158,30 @@ export interface SbpItem {
   id: number;
   status: SbpStatus;
   person: Person;
-  period: string;
-  tier: Tier;
+  /** Пусто у заявки за коллекцию. */
+  period: string | null;
+  tier: Tier | null;
+  /** Студия коллекции, если перевод за доступ в неё. */
+  collection: string | null;
   amount: number;
   kind: string;
   at: string;
   hasProof: boolean;
   decided: { by: Person | null; at: string } | null;
+}
+
+/** Есть ли уже у человека вход в коллекцию, за которую он прислал перевод. */
+export async function ownsSbpCollection(paymentId: number): Promise<boolean> {
+  const owned = await db('payment_tracking')
+    .join('collection_access', function () {
+      this.on('collection_access.collection_id', 'payment_tracking.collection_id').andOn(
+        'collection_access.user_id',
+        'payment_tracking.user_id',
+      );
+    })
+    .where('payment_tracking.id', paymentId)
+    .first('collection_access.id');
+  return Boolean(owned);
 }
 
 export async function countSbp(): Promise<Record<SbpStatus, number>> {
@@ -182,8 +199,15 @@ export async function countSbp(): Promise<Record<SbpStatus, number>> {
 export async function listSbp(input: { status?: SbpStatus; id?: number }): Promise<SbpItem[]> {
   let query = db('payment_tracking')
     .leftJoin('users', 'users.id', 'payment_tracking.user_id')
+    .leftJoin('collections', 'collections.id', 'payment_tracking.collection_id')
     .where('payment_tracking.source', 'sbp')
-    .select('payment_tracking.*', 'users.first_name', 'users.last_name', 'users.username');
+    .select(
+      'payment_tracking.*',
+      'users.first_name',
+      'users.last_name',
+      'users.username',
+      'collections.studio as collection_studio',
+    );
   if (input.id !== undefined) query = query.where('payment_tracking.id', input.id);
   if (input.status) {
     query = query
@@ -206,8 +230,9 @@ export async function listSbp(input: { status?: SbpStatus; id?: number }): Promi
       last_name: row.last_name as string | null,
       username: row.username as string | null,
     }),
-    period: row.period as string,
-    tier: row.subscription_type as Tier,
+    period: (row.period as string | null) ?? null,
+    tier: (row.subscription_type as Tier | null) ?? null,
+    collection: (row.collection_studio as string | null) ?? null,
     amount: Number(row.amount),
     kind: row.type as string,
     at: new Date(row.created_at as Date).toISOString(),

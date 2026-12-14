@@ -74,6 +74,10 @@
     return String(value).replace(/\B(?=(\d{3})+(?!\d))/g, ' ') + ' ★';
   }
 
+  function rubles(value) {
+    return String(value).replace(/\B(?=(\d{3})+(?!\d))/g, ' ') + ' ₽';
+  }
+
   function api(path, options) {
     var init = options || {};
     var headers = { 'content-type': 'application/json' };
@@ -421,7 +425,7 @@
             el('div', { class: 'row__thumb' }, [collection.cover ? el('img', { src: collection.cover, alt: '', loading: 'lazy' }) : el('u')]),
             el('div', { class: 'collection__title' }, [
               el('div', { class: 'row__name', text: collection.studio }),
-              el('div', { class: 'row__sub', text: [count(collection.releases, RELEASES), collection.years, collection.price ? stars(collection.price) : null].filter(Boolean).join(' · ') }),
+              el('div', { class: 'row__sub', text: [count(collection.releases, RELEASES), collection.years, collection.price ? stars(collection.price) : null, collection.priceRub ? rubles(collection.priceRub) : null].filter(Boolean).join(' · ') }),
             ]),
           ]);
           return { hay: collection.studio.toLowerCase(), node: node };
@@ -536,7 +540,20 @@
       return el('div', { class: 'stack' }, [
         el('div', { class: 'hint', text: 'Доступ в канал коллекции навсегда: все релизы студии, что уже лежат, и те, что добавятся.'
           + (collection.seatsLeft !== null ? ' Осталось мест: ' + collection.seatsLeft + '.' : '') }),
-        el('button', { class: 'btn cut-s', text: 'Купить доступ за ' + stars(collection.price), onclick: function (event) { buyCollection(event.currentTarget, collection); } }),
+        collection.price
+          ? el('button', { class: 'btn cut-s', text: 'Купить доступ за ' + stars(collection.price), onclick: function (event) { buyCollection(event.currentTarget, collection); } })
+          : null,
+        // Скрин перевода принимает бот: в мини-апке чата нет.
+        collection.sbpUrl
+          ? el('button', {
+              class: collection.price ? 'btn btn--ghost btn--sm cut-s' : 'btn cut-s',
+              text: 'Перевод по СБП · ' + rubles(collection.priceRub),
+              onclick: function () { openLink(collection.sbpUrl); },
+            })
+          : null,
+        collection.sbpUrl
+          ? el('div', { class: 'hint', text: 'По кнопке перевода откроется бот: он назовёт реквизиты и примет скрин. Совет зачтёт перевод руками, ключ придёт в личку.' })
+          : null,
       ]);
     }
     if (collection.access === 'soldOut') {

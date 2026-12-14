@@ -28,7 +28,6 @@ import {
   listCollections,
   readCollection,
   requestBuild,
-  findPeople,
   saveCollection,
   setGuest,
   setFills,
@@ -36,6 +35,7 @@ import {
 import {
   countApplications,
   countSbp,
+  ownsSbpCollection,
   listApplications,
   listMembers,
   listMonths,
@@ -58,6 +58,7 @@ import {
   type RequestContext,
 } from './http';
 import { readReleaseMedia, replaceCoverWithUpload, retryPostCover } from './release-cover';
+import { chatsOfPerson, listRosters, readRoster } from './rosters';
 import { readSharingSnapshot } from './sharing';
 import { listSharingMarks, setSharingMark } from './sharing-marks';
 import { chatTitles } from './titles';
@@ -216,7 +217,13 @@ export function buildRoutes(): Record<string, Handler> {
       const [item] = await listSbp({ id: idParam(ctx.url) });
       if (!item) throw new HttpError(404, 'not_found', 'Перевод не найден');
       return {
-        body: { ...item, owned: await ownedTiers({ userId: item.person.id, period: item.period }) },
+        body: {
+          ...item,
+          owned: item.period
+            ? await ownedTiers({ userId: item.person.id, period: item.period })
+            : [],
+          ownsCollection: await ownsSbpCollection(item.id),
+        },
       };
     }),
 
@@ -258,7 +265,7 @@ export function buildRoutes(): Record<string, Handler> {
     'GET /api/member': guarded(async (ctx) => {
       const member = await readMember(idParam(ctx.url));
       if (!member) throw new HttpError(404, 'not_found', 'Человек не найден');
-      return { body: member };
+      return { body: { ...member, chats: await chatsOfPerson(member.id) } };
     }),
 
     'POST /api/member/role': guarded(async (ctx, viewer) => {
@@ -423,6 +430,7 @@ export function buildRoutes(): Record<string, Handler> {
           autoFill: z.boolean().optional(),
           listed: z.boolean().optional(),
           priceStars: z.number().int().min(1).max(100000).nullable().optional(),
+          priceRub: z.number().int().min(1).max(1000000).nullable().optional(),
           seatLimit: z.number().int().min(1).max(200000).nullable().optional(),
         }),
         ctx.body,
@@ -430,9 +438,13 @@ export function buildRoutes(): Record<string, Handler> {
       return { body: await saveCollection({ actorId: viewer.userId, ...body }) };
     }),
 
-    'GET /api/collection/people': guarded(async (ctx) => ({
-      body: { items: await findPeople(ctx.url.searchParams.get('q') ?? '') },
-    })),
+    'GET /api/rosters': guarded(async () => ({ body: { items: await listRosters() } })),
+
+    'GET /api/roster': guarded(async (ctx) => {
+      const roster = await readRoster(ctx.url.searchParams.get('id') ?? '');
+      if (!roster) throw new HttpError(404, 'not_found', 'Чат не найден');
+      return { body: roster };
+    }),
 
     'POST /api/collection/guest': guarded(async (ctx, viewer) => {
       const body = parse(

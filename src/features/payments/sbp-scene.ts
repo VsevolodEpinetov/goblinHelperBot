@@ -20,6 +20,9 @@ export interface SbpDraft {
   kind?: 'sub' | 'old';
   amount?: number; // expected RUB amount (from SBP_PRICE_*_RUB), when configured
   adminChatId?: string; // forwarded to this chat for admin review
+  /** Заявка за доступ в коллекцию, а не за месяц: тогда period и tier пусты. */
+  collectionId?: number;
+  collectionStudio?: string;
 }
 
 const homeKb = Markup.inlineKeyboard([[homeButton()]]);
@@ -40,6 +43,16 @@ export const sbpScene = new Scenes.BaseScene<Scenes.SceneContext>(SBP_SCENE_ID);
 
 sbpScene.enter(async (ctx) => {
   const draft = ctx.scene.state as SbpDraft;
+  if (draft.collectionId) {
+    const lines = [`🪙 Кидай скрин перевода по СБП за коллекцию «${draft.collectionStudio}».`];
+    if (draft.amount)
+      lines.push(`К оплате: ${formatPrice(draft.amount, 'RUB')} — ни рублём меньше.`);
+    const requisites = sbpRequisites();
+    if (requisites) lines.push(`Куда слать рубли: ${requisites}`);
+    lines.push('Совет глянет и зачтёт руками — это не мигом, потерпи. Передумал — жми «Отмена».');
+    await ctx.reply(lines.join('\n'), Markup.inlineKeyboard([cancelRow]));
+    return;
+  }
   if (!draft.period || !draft.tier) {
     await ctx.reply(
       '🕯 Растерял я твой свиток оплаты — ни периода, ни архива уже не разобрать. Начинай заново, кнопки ниже.',
@@ -87,6 +100,10 @@ async function submitProof(
 ): Promise<void> {
   if (!ctx.from) return;
   const draft = ctx.scene.state as SbpDraft;
+  if (draft.collectionId && draft.adminChatId) {
+    await submitCollectionProof(ctx, { file, draft });
+    return;
+  }
   if (!draft.period || !draft.tier || !draft.adminChatId) {
     await ctx.scene.leave();
     await ctx.reply('Внутренняя ошибка: не хватает данных. Попробуй заново.', homeKb);
@@ -144,6 +161,67 @@ async function submitProof(
     );
   } catch (err) {
     logger.error({ err, paymentId }, 'sbp: failed to forward to admin chat');
+    await ctx.scene.leave();
+    await ctx.reply('Не удалось отправить заявку совету. Попробуй позже.', homeKb);
+  } finally {
+    ctx.scene.state = {};
+  }
+}
+
+/** Скрин за коллекцию: та же очередь совета, что у месяцев, только вместо месяца — коллекция. */
+async function submitCollectionProof(
+  ctx: Scenes.SceneContext,
+  input: { file: { fileId: string; asDocument: boolean }; draft: SbpDraft },
+): Promise<void> {
+  const { file, draft } = input;
+  if (!ctx.from || !draft.collectionId || !draft.adminChatId) return;
+  const existing = await db('payment_tracking')
+    .where({
+      user_id: ctx.from.id,
+      type: 'col',
+      collection_id: draft.collectionId,
+      source: 'sbp',
+      status: 'pending',
+    })
+    .first('id');
+  const paymentId: number =
+    existing?.id ??
+    (await insertPending(db, {
+      userId: ctx.from.id,
+      type: 'col',
+      subscriptionType: null,
+      period: null,
+      amount: draft.amount ?? 0,
+      currency: 'RUB',
+      invoiceMessageId: null,
+      isUpgrade: false,
+      source: 'sbp',
+    }));
+  await db('payment_tracking').where('id', paymentId).update({
+    collection_id: draft.collectionId,
+    proof_file_id: file.fileId,
+    proof_is_document: file.asDocument,
+  });
+
+  try {
+    const extra = {
+      caption: `SBP заявка #${paymentId}\nПользователь: ${ctx.from.id} (@${ctx.from.username ?? '—'})\nКоллекция: ${draft.collectionStudio}${draft.amount ? `\nОжидаемая сумма: ${formatPrice(draft.amount, 'RUB')}` : ''}`,
+      ...Markup.inlineKeyboard([
+        [
+          Markup.button.callback('✅ Подтвердить', `sbp:confirm:${paymentId}`),
+          Markup.button.callback('❌ Отклонить', `sbp:reject:${paymentId}`),
+        ],
+      ]),
+    };
+    if (file.asDocument) await bot.telegram.sendDocument(draft.adminChatId, file.fileId, extra);
+    else await bot.telegram.sendPhoto(draft.adminChatId, file.fileId, extra);
+    await ctx.scene.leave();
+    await ctx.reply(
+      '🪙 Унес твой скрин наверх, совету. Зачтут перевод — ключ от коллекции придёт сам. Жди, не дёргай.',
+      homeKb,
+    );
+  } catch (err) {
+    logger.error({ err, paymentId }, 'sbp: failed to forward collection proof to admin chat');
     await ctx.scene.leave();
     await ctx.reply('Не удалось отправить заявку совету. Попробуй позже.', homeKb);
   } finally {

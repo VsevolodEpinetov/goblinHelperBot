@@ -150,22 +150,12 @@ function fillCell({ collection, month }) {
     ${fill?.status === 'failed' ? html`<span class="ops-status danger">${icon('circle-alert')}${fill.note ?? 'не вышло'}</span>` : ''}`;
 }
 
-const GUEST_SOURCE = { stars: 'купил за звёзды', council: 'впустил совет' };
-
-/** Найденные люди под полем «впустить»: строка — кнопка, по нажатию человек получает право войти. */
-export function guestHits(hits, query) {
-  if (query.trim().length < 2) return '';
-  if (!hits.length) return html`<div class="ops-hint">Никого не нашлось. Человек должен хоть раз зайти к боту.</div>`;
-  return html`<div class="guest-hits">${hits.map(
-    (person) => html`<button type="button" class="ops-btn sm" data-guest-add="${person.userId}">${icon('plus')}${person.name}${person.username ? html` <span class="muted">@${person.username}</span>` : ''}</button>`,
-  )}</div>`;
-}
+const GUEST_SOURCE = { stars: 'купил за звёзды', sbp: 'перевёл по СБП', council: 'впустил совет' };
 
 function guestsBlock(collection) {
   const guests = collection.guests;
   return html`<h3 class="section-title">Кому открыт вход${guests.length ? html` · ${guests.length}` : ''}</h3>
-    <label class="ops-input ops-search">${icon('search')}<input id="collection-guest-search" type="search" placeholder="Впустить: имя, @юзернейм или id" autocomplete="off" /></label>
-    <div id="collection-guest-hits"></div>
+    <div class="ops-field"><span class="ops-label">Впустить участника</span><div data-slot="guest-select"></div></div>
     ${guests.length
       ? html`<div class="ops-table cols-collection-guests">
           ${guests.map(
@@ -254,7 +244,10 @@ export function collectionDrawer(collection) {
               <dd><label class="ops-input collection-number"><input id="collection-price" type="number" inputmode="numeric" min="1" max="100000" step="1" value="${collection.priceStars ?? ''}" placeholder="не продаётся" autocomplete="off" /><span class="ops-hint">звёзд</span></label>
                 <div class="ops-hint">${collection.priceStars
                   ? 'Купивший получает ключ в канал от бота. Бот должен быть в канале админом с правом приглашать, иначе мини-апка место не продаст.'
-                  : 'Пока цены нет, в коллекцию входят только те, кого впустил совет.'}</div></dd>
+                  : collection.priceRub ? 'За звёзды не продаётся: купить могут только те, кому открыт перевод по СБП.' : 'Пока цены нет, в коллекцию входят только те, кого впустил совет.'}</div></dd>
+              <dt><label for="collection-price-rub">Цена в рублях</label></dt>
+              <dd><label class="ops-input collection-number"><input id="collection-price-rub" type="number" inputmode="numeric" min="1" max="1000000" step="1" value="${collection.priceRub ?? ''}" placeholder="только звёзды" autocomplete="off" /><span class="ops-hint">₽</span></label>
+                <div class="ops-hint">Видна тем, у кого есть трофей «Знаток людских банков». Скрин перевода принимает бот, зачёт — в разделе «Переводы СБП».</div></dd>
               <dt><label for="collection-seats">Потолок мест</label></dt>
               <dd><label class="ops-input collection-number"><input id="collection-seats" type="number" inputmode="numeric" min="1" max="200000" step="1" value="${collection.seatLimit ?? ''}" placeholder="без потолка" autocomplete="off" /><span class="ops-hint">человек</span></label>
                 <div class="ops-hint">Считаются все участники канала и те, кто получил доступ, но ещё не вошёл. Мест нет — продажа встаёт сама.</div></dd>`

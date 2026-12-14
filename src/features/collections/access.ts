@@ -9,13 +9,15 @@ import { db, type DbConn } from '../../db/client';
 export const collectionKeyName = (input: { userId: number; collectionId: number }): string =>
   `u${input.userId}_col${input.collectionId}`;
 
-export type AccessSource = 'stars' | 'council';
+export type AccessSource = 'stars' | 'sbp' | 'council';
 
 export interface SaleCollection {
   id: number;
   studio: string;
   chatId: string | null;
   priceStars: number | null;
+  /** Цена в рублях для перевода по СБП; пусто — только звёзды. */
+  priceRub: number | null;
   seatLimit: number | null;
   listed: boolean;
 }
@@ -25,11 +27,20 @@ interface SaleRow {
   studio: string;
   chat_id: string | null;
   price_stars: number | null;
+  price_rub: number | null;
   seat_limit: number | null;
   listed: boolean;
 }
 
-const SALE_COLUMNS = ['id', 'studio', 'chat_id', 'price_stars', 'seat_limit', 'listed'] as const;
+const SALE_COLUMNS = [
+  'id',
+  'studio',
+  'chat_id',
+  'price_stars',
+  'price_rub',
+  'seat_limit',
+  'listed',
+] as const;
 
 function toSale(row: SaleRow): SaleCollection {
   return {
@@ -37,6 +48,7 @@ function toSale(row: SaleRow): SaleCollection {
     studio: row.studio,
     chatId: row.chat_id,
     priceStars: row.price_stars,
+    priceRub: row.price_rub,
     seatLimit: row.seat_limit,
     listed: row.listed,
   };
@@ -129,11 +141,13 @@ export type SaleRefusal = 'not_for_sale' | 'already_owned' | 'sold_out';
 /** Почему место продать нельзя; null — можно. Одна проверка для счёта, предоплаты и оплаты. */
 export function saleRefusal(input: {
   collection: SaleCollection | null;
+  /** Цена тем способом, которым человек платит: звёзды или рубли. */
+  price: number | null;
   owned: boolean;
   left: number | null;
 }): SaleRefusal | null {
   const { collection } = input;
-  if (!collection?.chatId || !collection.listed || !collection.priceStars) return 'not_for_sale';
+  if (!collection?.chatId || !collection.listed || !input.price) return 'not_for_sale';
   if (input.owned) return 'already_owned';
   if (input.left !== null && input.left <= 0) return 'sold_out';
   return null;

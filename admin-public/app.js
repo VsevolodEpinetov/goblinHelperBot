@@ -3,7 +3,8 @@ import { ApiError, get, post } from './api.js';
 import { GRANTABLE_ROLES, ROLE_LABELS, ROLE_RANK, TROPHY_TITLES, capital, grantChoices, params, periodLabel, rub, tierLabel } from './format.js';
 import { COLLAGE_LIMIT, buildCover, toJpeg } from './cover.js';
 import { SHARING_SHELL, applyMarks, loadSharing, mountSharing, sharing, snapshotStatus, studioDrawer, toggledSources } from './sharing.js';
-import { collectionDrawer, collectionsTable, collectionsView, guestHits } from './collections.js';
+import { collectionDrawer, collectionsTable, collectionsView } from './collections.js';
+import { rosterDrawer, rostersTable, rostersView } from './rosters.js';
 import {
   applicationDrawer,
   applicationsView,
@@ -33,7 +34,13 @@ const SECTIONS = [
       { key: 'sbp', label: 'Оплаты СБП', icon: 'banknote', count: (counts) => counts.sbp, attn: true },
     ],
   },
-  { title: 'Люди', items: [{ key: 'members', label: 'Участники', icon: 'users' }] },
+  {
+    title: 'Люди',
+    items: [
+      { key: 'members', label: 'Участники', icon: 'users' },
+      { key: 'rosters', label: 'Составы', icon: 'castle' },
+    ],
+  },
   {
     title: 'Логово',
     items: [
@@ -153,6 +160,7 @@ function listPath(tab) {
   if (tab === 'months') return '/api/months';
   if (tab === 'releases') return '/api/releases';
   if (tab === 'collections') return '/api/collections';
+  if (tab === 'rosters') return '/api/rosters';
   if (tab === 'journal') {
     const kind = query.get('kind');
     return `/api/journal${kind && kind !== 'all' ? `?kind=${kind}` : ''}`;
@@ -166,6 +174,7 @@ function drawerPath(tab, id) {
   if (tab === 'members') return `/api/member?id=${id}`;
   if (tab === 'releases') return `/api/release?id=${id}`;
   if (tab === 'collections') return `/api/collection?id=${id}`;
+  if (tab === 'rosters') return `/api/roster?id=${id}`;
   return null;
 }
 
@@ -249,6 +258,7 @@ function bodyMarkup(tab, data) {
   if (tab === 'months') return monthsView(data);
   if (tab === 'releases') return releasesView(data);
   if (tab === 'collections') return collectionsView(data);
+  if (tab === 'rosters') return rostersView(data);
   if (tab === 'journal') return journalView({ items: data.items, more: data.items.length >= 100 && !data.exhausted });
   return '';
 }
@@ -297,13 +307,15 @@ function renderBody(tab) {
   // Список участников рисуется отдельно от панели поиска, иначе поле теряет фокус на каждой букве.
   const query = params();
   // У коллекций то же самое: в панели живут поиск и поле новой студии.
-  const ownTable = tab === 'members' || tab === 'collections';
-  const key = `${tab}|${path}|${tab === 'collections' ? '' : query.get('filter')}|${ownTable ? '' : query.get('id')}|${tab === 'collections' ? '' : JSON.stringify(data).length}`;
+  const ownSearch = tab === 'collections' || tab === 'rosters';
+  const ownTable = tab === 'members' || ownSearch;
+  const key = `${tab}|${path}|${ownSearch ? '' : query.get('filter')}|${ownTable ? '' : query.get('id')}|${ownSearch ? '' : JSON.stringify(data).length}`;
   if (key !== renderedBodyKey || !ownTable) patch(body, bodyMarkup(tab, data));
   renderedBodyKey = key;
   if (tab === 'members') patch(document.getElementById('members-table'), membersTable(data));
-  if (tab === 'collections') {
-    patch(document.getElementById('collections-table'), collectionsTable(data));
+  if (ownSearch) {
+    if (tab === 'collections') patch(document.getElementById('collections-table'), collectionsTable(data));
+    else patch(document.getElementById('rosters-table'), rostersTable(data));
     for (const chip of body.querySelectorAll('[data-filter="filter"]')) chip.setAttribute('aria-pressed', String(chip.dataset.value === (query.get('filter') ?? 'all')));
   }
   return data;
@@ -328,6 +340,7 @@ function drawerMarkup(tab, id, listData) {
   }
   if (tab === 'releases') return { wide: true, markup: releaseDrawer(data, state.cover) };
   if (tab === 'collections') return { wide: true, markup: collectionDrawer(data) };
+  if (tab === 'rosters') return { wide: true, markup: rosterDrawer(data) };
   if (tab === 'applications') return { wide: false, markup: applicationDrawer(data) };
   if (tab === 'sbp') return { wide: true, markup: sbpDrawer(data) };
   if (tab === 'members') {
@@ -407,7 +420,32 @@ function render() {
 
 // --- выпадающие списки в карточке участника ------------------------------------
 
+/** Впустить в коллекцию: выбор из участников логова, кроме тех, кому вход уже открыт. */
+async function mountGuestSelect(id) {
+  const slot = drawer.querySelector('[data-slot="guest-select"]');
+  const collection = cache.get(drawerPath('collections', id));
+  if (!slot || !collection) return;
+  const members = cache.get('/api/members') ?? (await load('/api/members'));
+  if (!members || !slot.isConnected || slot.childElementCount) return;
+  const inside = new Set(collection.guests.map((guest) => guest.userId));
+  slot.append(
+    searchSelect({
+      options: members.items
+        .filter((member) => !inside.has(member.id))
+        .map((member) => ({
+          value: member.id,
+          label: member.name,
+          hint: [member.username ? `@${member.username}` : null, `id ${member.id}`].filter(Boolean).join(' · '),
+        })),
+      value: null,
+      placeholder: 'Найти участника: имя, @юзернейм или id',
+      onChange: (userId) => mutate(null, '/api/collection/guest', { id: Number(id), userId, on: true }, 'Вход открыт: ключ человек возьмёт в мини-апке'),
+    }),
+  );
+}
+
 function mountSelects(tab, id) {
+  if (tab === 'collections') return void mountGuestSelect(id);
   if (tab !== 'members') return;
   const member = cache.get(drawerPath(tab, id));
   if (!member) return;
@@ -477,20 +515,6 @@ async function mutate(control, path, payload, doneText) {
   };
   if (control) await whileBusy(control, run);
   else await run();
-}
-
-let guestQuery = 0;
-async function searchGuests(query) {
-  const turn = ++guestQuery;
-  const box = document.getElementById('collection-guest-hits');
-  if (query.trim().length < 2) return patch(box, '');
-  try {
-    const found = await get(`/api/collection/people?q=${encodeURIComponent(query)}`);
-    // Ответ на устаревший запрос не должен затирать свежий.
-    if (turn === guestQuery && document.getElementById('collection-guest-hits') === box) patch(box, guestHits(found.items, query));
-  } catch (error) {
-    if (error.status === 401) showLogin();
-  }
 }
 
 const saveCollection = (control, changes, doneText) => mutate(control, '/api/collection/save', { id: Number(params().get('id')), ...changes }, doneText);
@@ -567,7 +591,9 @@ async function runAction(button) {
   }
   if (action === 'sbp-close') {
     const item = openItem('sbp');
-    const text = `Закрыть перевод №${item.id} от ${item.person.name} без сообщения? Человеку ничего не придёт, ${periodLabel(item.period)} сам не откроется — если проводишь руками, выдай месяц в карточке.`;
+    const text = item.collection
+      ? `Закрыть перевод №${item.id} от ${item.person.name} без сообщения? Человеку ничего не придёт, вход в коллекцию «${item.collection}» сам не откроется — если проводишь руками, впусти его в карточке коллекции.`
+      : `Закрыть перевод №${item.id} от ${item.person.name} без сообщения? Человеку ничего не придёт, ${periodLabel(item.period)} сам не откроется — если проводишь руками, выдай месяц в карточке.`;
     if (!(await confirmDialog({ text, confirmLabel: 'Закрыть', cancelLabel: 'Отмена' }))) return;
     return mutate(button, '/api/sbp/decide', { id: item.id, verdict: 'close' }, 'Перевод закрыт, человеку ничего не ушло');
   }
@@ -575,11 +601,11 @@ async function runAction(button) {
     const item = openItem('sbp');
     const confirmIt = action === 'sbp-confirm';
     const text = confirmIt
-      ? `Зачесть ${item.amount ? rub(item.amount) : 'перевод'} от ${item.person.name}? Откроется ${periodLabel(item.period)} (${tierLabel(item.tier)}), ключи уйдут в личку.`
+      ? `Зачесть ${item.amount ? rub(item.amount) : 'перевод'} от ${item.person.name}? ${item.collection ? `Откроется вход в коллекцию «${item.collection}», ключ уйдёт` : `Откроется ${periodLabel(item.period)} (${tierLabel(item.tier)}), ключи уйдут`} в личку.`
       : `Не зачитывать перевод ${item.person.name}? Бот попросит проверить сумму и прислать новый скрин.`;
     if (!(await confirmDialog({ text, confirmLabel: confirmIt ? 'Зачесть' : 'Не зачитывать', cancelLabel: 'Отмена' }))) return;
     return mutate(button, '/api/sbp/decide', { id: item.id, verdict: confirmIt ? 'confirm' : 'reject' }, (result) =>
-      result.alreadyOwned ? 'Месяц уже оплачен звёздами — перевод не зачтён, верни его руками' : confirmIt ? 'Перевод зачтён, ключи отправлены' : 'Перевод не зачтён',
+      result.alreadyOwned ? (item.collection ? 'Вход в коллекцию у человека уже есть — перевод не зачтён, верни его руками' : 'Месяц уже оплачен звёздами — перевод не зачтён, верни его руками') : confirmIt ? 'Перевод зачтён, ключи отправлены' : 'Перевод не зачтён',
     );
   }
 
@@ -727,8 +753,6 @@ document.addEventListener('click', async (event) => {
   if (collectionStatus) return saveCollection(collectionStatus, { status: collectionStatus.dataset.collectionStatus }, 'Статус сохранён');
   const collectionToggle = target.closest('[data-collection-toggle]');
   if (collectionToggle) return saveCollection(collectionToggle, { [collectionToggle.dataset.collectionToggle]: collectionToggle.getAttribute('aria-pressed') !== 'true' }, 'Сохранено');
-  const guestAdd = target.closest('[data-guest-add]');
-  if (guestAdd) return mutate(guestAdd, '/api/collection/guest', { id: Number(params().get('id')), userId: Number(guestAdd.dataset.guestAdd), on: true }, 'Вход открыт: ключ человек возьмёт в мини-апке, во вкладке «Коллекции»');
   const guestRemove = target.closest('[data-guest-remove]');
   if (guestRemove) {
     return confirmDialog({
@@ -785,6 +809,15 @@ document.addEventListener('input', (event) => {
     mountSharing({ selected: next.get('id'), month: next.get('month') });
     return;
   }
+  if (event.target.id === 'roster-search') {
+    const next = params();
+    if (event.target.value) next.set('q', event.target.value);
+    else next.delete('q');
+    history.replaceState(null, '', `?${next}`);
+    const data = cache.get('/api/rosters');
+    if (data) patch(document.getElementById('rosters-table'), rostersTable(data));
+    return;
+  }
   if (event.target.id === 'collection-search') {
     const next = params();
     if (event.target.value) next.set('q', event.target.value);
@@ -794,7 +827,6 @@ document.addEventListener('input', (event) => {
     if (data) patch(document.getElementById('collections-table'), collectionsTable(data));
     return;
   }
-  if (event.target.id === 'collection-guest-search') return searchGuests(event.target.value);
   if (event.target.id !== 'member-search') return;
   const next = params();
   if (event.target.value) next.set('q', event.target.value);
@@ -806,13 +838,17 @@ document.addEventListener('input', (event) => {
 
 document.addEventListener('change', (event) => {
   if (event.target.id === 'cover-file') pickCoverFile(event.target);
-  if (event.target.id === 'collection-price' || event.target.id === 'collection-seats') {
-    const field = event.target.id === 'collection-price' ? 'priceStars' : 'seatLimit';
+  const numberField = { 'collection-price': 'priceStars', 'collection-price-rub': 'priceRub', 'collection-seats': 'seatLimit' }[event.target.id];
+  if (numberField) {
+    const field = numberField;
     const value = event.target.value.trim() === '' ? null : Number(event.target.value);
     if (value !== null && (!Number.isInteger(value) || value < 1)) return toast('Нужно целое число больше нуля или пустое поле', 'danger');
-    saveCollection(null, { [field]: value }, field === 'priceStars'
-      ? (value ? `Цена сохранена: ${value} звёзд` : 'Продажа выключена')
-      : (value ? `Потолок сохранён: ${value}` : 'Потолок снят'));
+    const done = {
+      priceStars: value ? `Цена сохранена: ${value} звёзд` : 'Продажа за звёзды выключена',
+      priceRub: value ? `Цена в рублях сохранена: ${rub(value)}` : 'Продажа за рубли выключена',
+      seatLimit: value ? `Потолок сохранён: ${value}` : 'Потолок снят',
+    };
+    saveCollection(null, { [field]: value }, done[field]);
   }
   if (event.target.id === 'collection-archivist') saveCollection(null, { archivist: event.target.value.trim() || null }, 'Архивариус сохранён');
   if (event.target.id === 'collection-aliases') saveCollection(null, { aliases: event.target.value.split(',').map((name) => name.trim()).filter(Boolean) }, 'Имена сохранены: агент сверит их с логовом в ближайший час');

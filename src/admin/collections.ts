@@ -41,6 +41,8 @@ export interface CollectionItem {
   cover: string | null;
   /** Цена доступа в звёздах; пусто — не продаётся. */
   priceStars: number | null;
+  /** Цена в рублях для перевода по СБП; пусто — только звёзды. */
+  priceRub: number | null;
   /** Потолок участников канала; пусто — без потолка. */
   seatLimit: number | null;
 }
@@ -49,7 +51,7 @@ export interface CollectionGuest {
   userId: number;
   name: string;
   username: string | null;
-  source: 'stars' | 'council';
+  source: 'stars' | 'sbp' | 'council';
   joined: boolean;
   grantedAt: string;
 }
@@ -95,6 +97,7 @@ interface CollectionRow {
   build_note: string | null;
   scanned_at: Date | null;
   price_stars: number | null;
+  price_rub: number | null;
   seat_limit: number | null;
 }
 
@@ -196,6 +199,7 @@ function summarize(input: {
     queued: missing.filter((period) => open.has(period)).length,
     cover: latest?.cover ?? null,
     priceStars: row.price_stars,
+    priceRub: row.price_rub,
     seatLimit: row.seat_limit,
   };
 }
@@ -291,7 +295,7 @@ const personName = (user: {
 async function readGuests(collectionId: number): Promise<CollectionGuest[]> {
   const rows: Array<{
     user_id: string;
-    source: 'stars' | 'council';
+    source: 'stars' | 'sbp' | 'council';
     joined_at: Date | null;
     created_at: Date;
     first_name: string | null;
@@ -317,37 +321,6 @@ async function readGuests(collectionId: number): Promise<CollectionGuest[]> {
     source: row.source,
     joined: Boolean(row.joined_at),
     grantedAt: new Date(row.created_at).toISOString(),
-  }));
-}
-
-export interface PersonHit {
-  userId: number;
-  name: string;
-  username: string | null;
-}
-
-/** Подсказка для «впустить человека»: ищем среди тех, кто хоть раз заходил к боту. */
-export async function findPeople(query: string): Promise<PersonHit[]> {
-  const needle = query.trim().replace(/^@/, '').toLowerCase();
-  if (needle.length < 2) return [];
-  const like = `%${needle.replace(/[%_]/g, '')}%`;
-  const rows: Array<{
-    id: string;
-    first_name: string | null;
-    last_name: string | null;
-    username: string | null;
-  }> = await db('users')
-    .whereRaw(
-      "lower(coalesce(username, '')) like ? or lower(concat_ws(' ', first_name, last_name)) like ? or id::text = ?",
-      [like, like, needle],
-    )
-    .orderBy('username')
-    .limit(8)
-    .select('id', 'first_name', 'last_name', 'username');
-  return rows.map((row) => ({
-    userId: Number(row.id),
-    name: personName(row),
-    username: row.username,
   }));
 }
 
@@ -401,6 +374,7 @@ export interface SaveCollectionInput {
   autoFill?: boolean;
   listed?: boolean;
   priceStars?: number | null;
+  priceRub?: number | null;
   seatLimit?: number | null;
 }
 
@@ -416,6 +390,7 @@ export async function saveCollection(input: SaveCollectionInput): Promise<Collec
   }
   if (input.listed !== undefined) patch.listed = input.listed;
   if (input.priceStars !== undefined) patch.price_stars = input.priceStars;
+  if (input.priceRub !== undefined) patch.price_rub = input.priceRub;
   if (input.seatLimit !== undefined) patch.seat_limit = input.seatLimit;
   if (input.autoFill !== undefined && input.autoFill !== row.auto_fill) {
     patch.auto_fill = input.autoFill;

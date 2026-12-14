@@ -7,6 +7,7 @@ import { db } from '../../db/client';
 import { getRolesForUser } from '../../db/repos/user-roles';
 import { currentPeriod, formatPeriod } from '../../shared/period';
 import { getStatusDisplay, isApprovedMember } from '../../shared/user-status';
+import { startCollectionSbp } from '../collections/sbp';
 import { renderKickstarterCard } from '../kickstarters/actions';
 import { renderRaidCard } from '../raids/actions';
 
@@ -108,6 +109,11 @@ async function handleStartPayload(
   const ksMatch = /^ks_(\d+)$/.exec(payload);
   if (ksMatch) {
     await renderKickstarterCard(ctx, Number(ksMatch[1]));
+    return true;
+  }
+  const collectionSbp = /^colsbp_(\d+)$/.exec(payload);
+  if (collectionSbp) {
+    await startCollectionSbp(ctx, Number(collectionSbp[1]));
     return true;
   }
   return false;
