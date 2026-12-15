@@ -16,7 +16,7 @@ import { redis } from '../core/redis';
 const LOGIN_TTL_SECONDS = 10 * 60;
 const SESSION_TTL_SECONDS = 12 * 60 * 60;
 
-export type Access = 'council';
+export type Access = 'council' | 'archive';
 
 let namespace = 'admin:unset';
 
@@ -30,11 +30,14 @@ const sessionKey = (token: string) => `${namespace}:session:${fingerprint(token)
 const userSessionsKey = (userId: number) => `${namespace}:sessions:${userId}`;
 
 /**
- * Кто и куда пускается. Совет пока — только роль super. Ведущий опросов
- * (adminPolls) получит доступ вместе с разделом «Опросы».
+ * Кто и куда пускается. Совет — роль super, ему открыто всё. Архивариус (archivist)
+ * ведёт релизы, шеринг и коллекции и не видит людей, заявок и оплат: какие маршруты
+ * ему открыты, решает api.ts. Ведущий опросов (adminPolls) получит доступ вместе с
+ * разделом «Опросы».
  */
 export function accessFor(roles: readonly string[]): Access | null {
-  return roles.includes('super') ? 'council' : null;
+  if (roles.includes('super')) return 'council';
+  return roles.includes('archivist') ? 'archive' : null;
 }
 
 export async function createLoginToken(userId: number): Promise<string> {
@@ -90,7 +93,7 @@ export async function dropAllSessions(userId: number): Promise<void> {
 }
 
 export function loginLinkText(adminUrl: string, token: string): string {
-  return `🔐 Вход в совет логова:
+  return `🔐 Вход в админку логова:
 ${adminUrl}/#enter=${token}
 
 Ссылка одноразовая и живёт 10 минут.`;

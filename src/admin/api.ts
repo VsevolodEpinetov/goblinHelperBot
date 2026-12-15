@@ -33,6 +33,7 @@ import {
   setFills,
   collectionsOfPayments,
   collectionsOfPerson,
+  type CollectionItem,
 } from './collections';
 import {
   countApplications,
@@ -71,7 +72,7 @@ interface Viewer {
   access: Access;
 }
 
-/** Роль читается из базы на каждом запросе: снятый с совета выходит сразу, а не через 12 часов. */
+/** Роль читается из базы на каждом запросе: тот, с кого её сняли, выходит сразу, а не через 12 часов. */
 async function viewerOf(ctx: RequestContext): Promise<Viewer> {
   const userId = await readSession(ctx.sessionToken);
   if (!userId) throw new HttpError(401, 'no_session');
@@ -83,10 +84,54 @@ async function viewerOf(ctx: RequestContext): Promise<Viewer> {
   return { userId, access };
 }
 
-const guarded =
-  (run: (ctx: RequestContext, viewer: Viewer) => Promise<JsonReply | BinaryReply>): Handler =>
-  async (ctx) =>
-    run(ctx, await viewerOf(ctx));
+type Guarded = (ctx: RequestContext, viewer: Viewer) => Promise<JsonReply | BinaryReply>;
+
+/**
+ * Закрытый маршрут для того, кому он не положен, отвечает как несуществующий адрес:
+ * по ответу не узнать, какие разделы в админке вообще есть.
+ */
+const allow =
+  (levels: readonly Access[]) =>
+  (run: Guarded): Handler =>
+  async (ctx) => {
+    const viewer = await viewerOf(ctx);
+    if (!levels.includes(viewer.access)) throw new HttpError(404, 'not_found');
+    return run(ctx, viewer);
+  };
+
+/** Люди, заявки, оплаты, роли, составы чатов — только совет. Так помечен любой маршрут по умолчанию. */
+const council = allow(['council']);
+/** Релизы, шеринг и коллекции без людей и цен — совет и архивариус. */
+const archive = allow(['council', 'archive']);
+
+/** Разделы журнала, которые видит архивариус, и действия в них, где названы люди. */
+const ARCHIVE_AUDIT_KINDS = ['releases', 'sharing', 'collections'] as const;
+const ARCHIVE_HIDDEN_ACTIONS = ['collection.guest_add', 'collection.guest_remove'] as const;
+const ARCHIVE_HIDDEN_DETAIL = ['listed', 'priceStars', 'priceRub', 'seatLimit'] as const;
+
+/** Коллекция глазами архивариуса: состав и сборка есть, людей, цен и числа подписчиков нет. */
+const withoutPeople = <Item extends CollectionItem>(item: Item): Item => ({
+  ...item,
+  subscribers: null,
+  priceStars: null,
+  priceRub: null,
+  seatLimit: null,
+  ...('guests' in item ? { guests: [], roster: null } : {}),
+});
+
+const COLLECTION_UPKEEP = {
+  id: z.number().int().positive(),
+  status: z.enum(COLLECTION_STATUSES).optional(),
+  archivist: z.string().max(100).nullable().optional(),
+  aliases: z.array(z.string().max(200)).max(20).optional(),
+  autoFill: z.boolean().optional(),
+};
+const COLLECTION_SALE = {
+  listed: z.boolean().optional(),
+  priceStars: z.number().int().min(1).max(100000).nullable().optional(),
+  priceRub: z.number().int().min(1).max(1000000).nullable().optional(),
+  seatLimit: z.number().int().min(1).max(200000).nullable().optional(),
+};
 
 function parse<Schema extends z.ZodTypeAny>(schema: Schema, value: unknown): z.infer<Schema> {
   const result = schema.safeParse(value);
@@ -144,7 +189,7 @@ export function buildRoutes(): Record<string, Handler> {
       return { body: { ok: true }, setSession: 'clear' };
     },
 
-    'GET /api/me': guarded(async (_ctx, viewer) => {
+    'GET /api/me': archive(async (_ctx, viewer) => {
       const [user, roles] = await Promise.all([
         db('users').where('id', viewer.userId).first('first_name', 'username'),
         getRolesForUser(db, viewer.userId),
@@ -160,7 +205,7 @@ export function buildRoutes(): Record<string, Handler> {
       };
     }),
 
-    'GET /api/counts': guarded(async () => {
+    'GET /api/counts': council(async () => {
       const [applications, sbp, months] = await Promise.all([
         countApplications(),
         countSbp(),
@@ -173,7 +218,7 @@ export function buildRoutes(): Record<string, Handler> {
       return { body: { applications: applications.pending, sbp: sbp.pending, months: unbound } };
     }),
 
-    'GET /api/desk': guarded(async () => {
+    'GET /api/desk': council(async () => {
       const [summary, applications, sbp, journal] = await Promise.all([
         readDesk(),
         listApplications('pending'),
@@ -183,7 +228,7 @@ export function buildRoutes(): Record<string, Handler> {
       return { body: { summary, applications, sbp, journal } };
     }),
 
-    'GET /api/applications': guarded(async (ctx) => {
+    'GET /api/applications': council(async (ctx) => {
       const status = parse(
         z.enum(['pending', 'approved', 'rejected']).default('pending'),
         ctx.url.searchParams.get('status') ?? undefined,
@@ -192,13 +237,13 @@ export function buildRoutes(): Record<string, Handler> {
       return { body: { counts, items } };
     }),
 
-    'GET /api/application': guarded(async (ctx) => {
+    'GET /api/application': council(async (ctx) => {
       const item = await readApplication(idParam(ctx.url));
       if (!item) throw new HttpError(404, 'not_found', 'Заявка не найдена');
       return { body: item };
     }),
 
-    'POST /api/application/decide': guarded(async (ctx, viewer) => {
+    'POST /api/application/decide': council(async (ctx, viewer) => {
       const body = parse(
         z.object({ id: z.number().int().positive(), verdict: z.enum(['approve', 'reject']) }),
         ctx.body,
@@ -207,7 +252,7 @@ export function buildRoutes(): Record<string, Handler> {
       return { body: { ok: true } };
     }),
 
-    'GET /api/sbp': guarded(async (ctx) => {
+    'GET /api/sbp': council(async (ctx) => {
       const status = parse(
         z.enum(['pending', 'completed', 'failed', 'closed']).default('pending'),
         ctx.url.searchParams.get('status') ?? undefined,
@@ -216,7 +261,7 @@ export function buildRoutes(): Record<string, Handler> {
       return { body: { counts, items } };
     }),
 
-    'GET /api/sbp/item': guarded(async (ctx) => {
+    'GET /api/sbp/item': council(async (ctx) => {
       const [item] = await listSbp({ id: idParam(ctx.url) });
       if (!item) throw new HttpError(404, 'not_found', 'Перевод не найден');
       return {
@@ -231,7 +276,7 @@ export function buildRoutes(): Record<string, Handler> {
     }),
 
     /** Скриншот перевода: бот берёт файл у телеграма по file_id и отдаёт как есть. */
-    'GET /api/sbp/proof': guarded(async (ctx) => {
+    'GET /api/sbp/proof': council(async (ctx) => {
       const proof = await readSbpProof(idParam(ctx.url));
       if (!proof) throw new HttpError(404, 'no_proof');
       const link = await bot.telegram.getFileLink(proof.fileId);
@@ -250,7 +295,7 @@ export function buildRoutes(): Record<string, Handler> {
       return { binary: Buffer.from(await response.arrayBuffer()), contentType: type };
     }),
 
-    'POST /api/sbp/decide': guarded(async (ctx, viewer) => {
+    'POST /api/sbp/decide': council(async (ctx, viewer) => {
       const body = parse(
         z.object({
           id: z.number().int().positive(),
@@ -261,11 +306,11 @@ export function buildRoutes(): Record<string, Handler> {
       return { body: await decideSbp({ actorId: viewer.userId, ...body }) };
     }),
 
-    'GET /api/members': guarded(async () => ({
+    'GET /api/members': council(async () => ({
       body: { items: await listMembers(), period: thisPeriod() },
     })),
 
-    'GET /api/member': guarded(async (ctx) => {
+    'GET /api/member': council(async (ctx) => {
       const member = await readMember(idParam(ctx.url));
       if (!member) throw new HttpError(404, 'not_found', 'Человек не найден');
       const [chats, expulsion, collections, paidCollections] = await Promise.all([
@@ -278,18 +323,18 @@ export function buildRoutes(): Record<string, Handler> {
     }),
 
     /** Выгнать отовсюду. Работает и для того, кого бот не знает: id берётся из состава чата. */
-    'POST /api/member/expel': guarded(async (ctx, viewer) => {
+    'POST /api/member/expel': council(async (ctx, viewer) => {
       const body = parse(z.object({ id: z.number().int().positive() }), ctx.body);
       return { body: await expel({ actorId: viewer.userId, userId: body.id }) };
     }),
 
-    'POST /api/member/pardon': guarded(async (ctx, viewer) => {
+    'POST /api/member/pardon': council(async (ctx, viewer) => {
       const body = parse(z.object({ id: z.number().int().positive() }), ctx.body);
       await pardon({ actorId: viewer.userId, userId: body.id });
       return { body: { ok: true } };
     }),
 
-    'POST /api/member/role': guarded(async (ctx, viewer) => {
+    'POST /api/member/role': council(async (ctx, viewer) => {
       const body = parse(
         z.object({
           id: z.number().int().positive(),
@@ -307,7 +352,7 @@ export function buildRoutes(): Record<string, Handler> {
       return { body: { ok: true } };
     }),
 
-    'POST /api/member/month': guarded(async (ctx, viewer) => {
+    'POST /api/member/month': council(async (ctx, viewer) => {
       const body = parse(
         z.object({
           id: z.number().int().positive(),
@@ -331,7 +376,7 @@ export function buildRoutes(): Record<string, Handler> {
       };
     }),
 
-    'POST /api/member/scroll': guarded(async (ctx, viewer) => {
+    'POST /api/member/scroll': council(async (ctx, viewer) => {
       const body = parse(
         z.object({
           id: z.number().int().positive(),
@@ -350,7 +395,7 @@ export function buildRoutes(): Record<string, Handler> {
       };
     }),
 
-    'POST /api/member/trophy': guarded(async (ctx, viewer) => {
+    'POST /api/member/trophy': council(async (ctx, viewer) => {
       const body = parse(
         z.object({ id: z.number().int().positive(), key: z.enum(MANUAL_TROPHIES) }),
         ctx.body,
@@ -359,7 +404,7 @@ export function buildRoutes(): Record<string, Handler> {
       return { body: { ok: true } };
     }),
 
-    'GET /api/months': guarded(async () => {
+    'GET /api/months': council(async () => {
       const months = await listMonths();
       const titles = await chatTitles(
         months.flatMap((month) => [month.regular.chatId, month.plus.chatId]),
@@ -377,21 +422,21 @@ export function buildRoutes(): Record<string, Handler> {
       };
     }),
 
-    'GET /api/releases': guarded(async () => ({ body: { items: await listReleases() } })),
+    'GET /api/releases': archive(async () => ({ body: { items: await listReleases() } })),
 
-    'GET /api/release': guarded(async (ctx) => {
+    'GET /api/release': archive(async (ctx) => {
       const release = await readRelease(idParam(ctx.url));
       if (!release) throw new HttpError(404, 'not_found', 'Релиз не найден');
       return { body: release };
     }),
 
-    'GET /api/release/media': guarded(async (ctx) => {
+    'GET /api/release/media': archive(async (ctx) => {
       const media = await readReleaseMedia(ctx.url.searchParams.get('name') ?? '');
       if (!media) throw new HttpError(404, 'not_found');
       return { binary: media.body, contentType: media.contentType };
     }),
 
-    [COVER_UPLOAD_ROUTE]: guarded(async (ctx, viewer) => {
+    [COVER_UPLOAD_ROUTE]: archive(async (ctx, viewer) => {
       if (!Buffer.isBuffer(ctx.body) || ctx.body.length === 0) {
         throw new HttpError(400, 'bad_request', 'Картинка не пришла');
       }
@@ -408,12 +453,12 @@ export function buildRoutes(): Record<string, Handler> {
       };
     }),
 
-    'POST /api/release/cover/post': guarded(async (ctx, viewer) => {
+    'POST /api/release/cover/post': archive(async (ctx, viewer) => {
       const body = parse(z.object({ id: z.number().int().positive() }), ctx.body);
       return { body: await retryPostCover({ actorId: viewer.userId, releaseId: body.id }) };
     }),
 
-    'GET /api/sharing': guarded(async () => {
+    'GET /api/sharing': archive(async () => {
       const snapshot = await readSharingSnapshot();
       if (!snapshot) throw new HttpError(404, 'no_snapshot', 'Снимка шеринга ещё нет');
       return {
@@ -423,9 +468,9 @@ export function buildRoutes(): Record<string, Handler> {
       };
     }),
 
-    'GET /api/sharing/marks': guarded(async () => ({ body: { items: await listSharingMarks() } })),
+    'GET /api/sharing/marks': archive(async () => ({ body: { items: await listSharingMarks() } })),
 
-    'POST /api/sharing/mark': guarded(async (ctx, viewer) => {
+    'POST /api/sharing/mark': archive(async (ctx, viewer) => {
       const body = parse(
         z.object({
           studio: z.string().trim().min(1).max(200),
@@ -438,44 +483,39 @@ export function buildRoutes(): Record<string, Handler> {
       return { body: { items: await setSharingMark({ actorId: viewer.userId, ...body }) } };
     }),
 
-    'GET /api/collections': guarded(async () => ({ body: { items: await listCollections() } })),
-
-    'GET /api/collection': guarded(async (ctx) => {
-      const collection = await readCollection(idParam(ctx.url));
-      if (!collection) throw new HttpError(404, 'not_found', 'Коллекция не найдена');
-      return { body: collection };
+    'GET /api/collections': archive(async (_ctx, viewer) => {
+      const items = await listCollections();
+      return { body: { items: viewer.access === 'council' ? items : items.map(withoutPeople) } };
     }),
 
-    'POST /api/collection/create': guarded(async (ctx, viewer) => {
+    'GET /api/collection': archive(async (ctx, viewer) => {
+      const collection = await readCollection(idParam(ctx.url));
+      if (!collection) throw new HttpError(404, 'not_found', 'Коллекция не найдена');
+      return { body: viewer.access === 'council' ? collection : withoutPeople(collection) };
+    }),
+
+    'POST /api/collection/create': archive(async (ctx, viewer) => {
       const body = parse(z.object({ studio: z.string().trim().min(2).max(200) }), ctx.body);
       return { body: await createCollection({ actorId: viewer.userId, ...body }) };
     }),
 
-    'POST /api/collection/save': guarded(async (ctx, viewer) => {
-      const body = parse(
-        z.object({
-          id: z.number().int().positive(),
-          status: z.enum(COLLECTION_STATUSES).optional(),
-          archivist: z.string().max(100).nullable().optional(),
-          aliases: z.array(z.string().max(200)).max(20).optional(),
-          autoFill: z.boolean().optional(),
-          listed: z.boolean().optional(),
-          priceStars: z.number().int().min(1).max(100000).nullable().optional(),
-          priceRub: z.number().int().min(1).max(1000000).nullable().optional(),
-          seatLimit: z.number().int().min(1).max(200000).nullable().optional(),
-        }),
-        ctx.body,
-      );
-      return { body: await saveCollection({ actorId: viewer.userId, ...body }) };
+    'POST /api/collection/save': archive(async (ctx, viewer) => {
+      // Продажу (каталог, цены, потолок мест) правит только совет: архивариусу такой запрос не разобрать.
+      const schema =
+        viewer.access === 'council'
+          ? z.object({ ...COLLECTION_UPKEEP, ...COLLECTION_SALE })
+          : z.object(COLLECTION_UPKEEP).strict();
+      const saved = await saveCollection({ actorId: viewer.userId, ...parse(schema, ctx.body) });
+      return { body: viewer.access === 'council' ? saved : withoutPeople(saved) };
     }),
 
-    'GET /api/roster': guarded(async (ctx) => {
+    'GET /api/roster': council(async (ctx) => {
       const roster = await readRoster(ctx.url.searchParams.get('id') ?? '');
       if (!roster) throw new HttpError(404, 'not_found', 'Чат не найден');
       return { body: roster };
     }),
 
-    'POST /api/collection/guest': guarded(async (ctx, viewer) => {
+    'POST /api/collection/guest': council(async (ctx, viewer) => {
       const body = parse(
         z.object({
           id: z.number().int().positive(),
@@ -487,12 +527,12 @@ export function buildRoutes(): Record<string, Handler> {
       return { body: await setGuest({ actorId: viewer.userId, ...body }) };
     }),
 
-    'POST /api/collection/build': guarded(async (ctx, viewer) => {
+    'POST /api/collection/build': archive(async (ctx, viewer) => {
       const body = parse(z.object({ id: z.number().int().positive(), on: z.boolean() }), ctx.body);
       return { body: await requestBuild({ actorId: viewer.userId, ...body }) };
     }),
 
-    'POST /api/collection/fill': guarded(async (ctx, viewer) => {
+    'POST /api/collection/fill': archive(async (ctx, viewer) => {
       const body = parse(
         z.object({
           id: z.number().int().positive(),
@@ -504,18 +544,39 @@ export function buildRoutes(): Record<string, Handler> {
       return { body: await setFills({ actorId: viewer.userId, ...body }) };
     }),
 
-    'GET /api/journal': guarded(async (ctx) => {
+    'GET /api/journal': archive(async (ctx, viewer) => {
       const params = ctx.url.searchParams;
       const kind = params.get('kind');
       const member = params.get('member');
       const before = params.get('before');
+      const beforeId = before && /^\d+$/.test(before) ? Number(before) : undefined;
+      if (viewer.access !== 'council') {
+        const open = ARCHIVE_AUDIT_KINDS as readonly string[];
+        // Чужой раздел и журнал по человеку для архивариуса пусты, а не «запрещены».
+        if (member || (kind && !open.includes(kind))) return { body: { items: [] } };
+        const entries = await listAudit({
+          kind: kind ? (kind as AuditKind) : undefined,
+          kinds: ARCHIVE_AUDIT_KINDS,
+          exceptActions: ARCHIVE_HIDDEN_ACTIONS,
+          beforeId,
+          limit: 100,
+        });
+        const hidden = ARCHIVE_HIDDEN_DETAIL as readonly string[];
+        const items = entries.map((entry) => ({
+          ...entry,
+          detail: Object.fromEntries(
+            Object.entries(entry.detail).filter(([key]) => !hidden.includes(key)),
+          ),
+        }));
+        return { body: { items } };
+      }
       const items = await listAudit({
         kind:
           kind && (AUDIT_KINDS as readonly string[]).includes(kind)
             ? (kind as AuditKind)
             : undefined,
         target: member && /^\d+$/.test(member) ? { type: 'member', id: member } : undefined,
-        beforeId: before && /^\d+$/.test(before) ? Number(before) : undefined,
+        beforeId,
         limit: 100,
       });
       return { body: { items } };

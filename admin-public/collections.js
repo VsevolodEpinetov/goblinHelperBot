@@ -202,7 +202,7 @@ function monthsBlock(collection) {
     </div>`;
 }
 
-export function collectionDrawer(collection) {
+export function collectionDrawer(collection, { council }) {
   const found = collection.lairNames.filter((name) => name !== collection.studio);
   return html`<div class="ops-drawer-head">
       <div class="grow">
@@ -238,9 +238,11 @@ export function collectionDrawer(collection) {
               <dd><button type="button" class="ops-chip" data-collection-toggle="autoFill" aria-pressed="${String(collection.autoFill)}" ${collection.canPost ? '' : raw('disabled')}>Докладывать сразу</button>
                 <div class="ops-hint">${collection.autoFill ? 'Агент копирует релиз в коллекцию, как только тот выходит в месяце.' : 'Новые релизы появятся здесь как пробелы, докладывать их надо кнопкой.'}</div></dd>`
           : ''}
-        <dt>Мини-апка</dt>
-        <dd><button type="button" class="ops-chip" data-collection-toggle="listed" aria-pressed="${String(collection.listed)}">Показывать в каталоге</button></dd>
-        ${collection.hasChannel
+        ${council
+          ? html`<dt>Мини-апка</dt>
+        <dd><button type="button" class="ops-chip" data-collection-toggle="listed" aria-pressed="${String(collection.listed)}">Показывать в каталоге</button></dd>`
+          : ''}
+        ${council && collection.hasChannel
           ? html`<dt><label for="collection-price">Цена доступа</label></dt>
               <dd><label class="ops-input collection-number"><input id="collection-price" type="number" inputmode="numeric" min="1" max="100000" step="1" value="${collection.priceStars ?? ''}" placeholder="не продаётся" autocomplete="off" /><span class="ops-hint">звёзд</span></label>
                 <div class="ops-hint">${collection.priceStars
@@ -254,8 +256,8 @@ export function collectionDrawer(collection) {
                 <div class="ops-hint">Считаются все участники канала и те, кто получил доступ, но ещё не вошёл. Мест нет — продажа встаёт сама.</div></dd>`
           : ''}
       </dl>
-      ${collection.hasChannel ? guestsBlock(collection) : ''}
-      ${collection.hasChannel ? html`<h3 class="section-title">${rosterTitle(collection.roster)}</h3>${rosterPeople(collection.roster)}` : ''}
+      ${council && collection.hasChannel ? guestsBlock(collection) : ''}
+      ${council && collection.hasChannel ? html`<h3 class="section-title">${rosterTitle(collection.roster)}</h3>${rosterPeople(collection.roster)}` : ''}
       ${buildBlock(collection)}
       ${monthsBlock(collection)}
     </div>`;

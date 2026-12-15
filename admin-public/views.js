@@ -917,11 +917,14 @@ export function journalTable(rows, { more = false } = {}) {
   </div>`;
 }
 
+const ARCHIVE_JOURNAL_KINDS = new Set(['all', 'releases', 'sharing', 'collections']);
+
 export function journalView(data) {
   const kind = params().get('kind') ?? 'all';
+  const kinds = data.council ? JOURNAL_KINDS : JOURNAL_KINDS.filter(([value]) => ARCHIVE_JOURNAL_KINDS.has(value));
   return html`<div class="ops-toolbar">
       <div class="ops-chips" role="group" aria-label="Какие действия показать">
-        ${JOURNAL_KINDS.map(([value, label]) => html`<button type="button" class="ops-chip" data-filter="kind" data-value="${value}" aria-pressed="${String(kind === value)}">${label}</button>`)}
+        ${kinds.map(([value, label]) => html`<button type="button" class="ops-chip" data-filter="kind" data-value="${value}" aria-pressed="${String(kind === value)}">${label}</button>`)}
       </div>
     </div>
     ${journalTable(data.items, { more: data.more })}`;

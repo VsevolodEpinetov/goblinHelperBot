@@ -42,14 +42,19 @@ const SECTIONS = [
     title: 'Логово',
     items: [
       { key: 'months', label: 'Месяцы и чаты', icon: 'calendar', count: (counts) => counts.months, attn: true },
-      { key: 'releases', label: 'Релизы', icon: 'package' },
-      { key: 'sharing', label: 'Шеринг', icon: 'grid-3x3' },
-      { key: 'collections', label: 'Коллекции', icon: 'archive' },
+      { key: 'releases', label: 'Релизы', icon: 'package', archive: true },
+      { key: 'sharing', label: 'Шеринг', icon: 'grid-3x3', archive: true },
+      { key: 'collections', label: 'Коллекции', icon: 'archive', archive: true },
     ],
   },
-  { title: 'Совет', items: [{ key: 'journal', label: 'Журнал', icon: 'history' }] },
+  { title: 'Совет', items: [{ key: 'journal', label: 'Журнал', icon: 'history', archive: true }] },
 ];
 const ALL_ITEMS = SECTIONS.flatMap((section) => section.items);
+
+// Архивариусу открыты только разделы с пометкой archive. Сервер закрывает остальное сам,
+// здесь мы лишь не показываем то, что всё равно не откроется.
+const isCouncil = () => state.me?.access === 'council';
+const visible = (item) => isCouncil() || Boolean(item.archive);
 
 const shell = document.getElementById('shell');
 const nav = document.getElementById('nav');
@@ -123,6 +128,8 @@ const LOST_AFTER = 3;
 let missedRefreshes = 0;
 
 async function refreshCounts() {
+  // Счётчики — про заявки и оплаты, архивариусу они закрыты.
+  if (!isCouncil()) return;
   try {
     state.counts = await get('/api/counts');
     missedRefreshes = 0;
@@ -189,7 +196,8 @@ function navigate(changes, { replace = false } = {}) {
 
 function currentTab() {
   const tab = params().get('tab');
-  return ALL_ITEMS.some((item) => item.key === tab) ? tab : 'desk';
+  if (ALL_ITEMS.some((item) => item.key === tab && visible(item))) return tab;
+  return isCouncil() ? 'desk' : 'releases';
 }
 
 // --- отрисовка ----------------------------------------------------------------
@@ -204,7 +212,9 @@ function errorBlock(error) {
 function renderNav(tab) {
   patch(
     nav,
-    html`${SECTIONS.map(
+    html`${SECTIONS.map((section) => ({ ...section, items: section.items.filter(visible) }))
+      .filter((section) => section.items.length)
+      .map(
       (section) => html`<div class="ops-nav">
         <div class="ops-nav-title">${section.title}</div>
         ${section.items.map((item) => {
@@ -253,7 +263,7 @@ function bodyMarkup(tab, data) {
   if (tab === 'months') return monthsView(data);
   if (tab === 'releases') return releasesView(data);
   if (tab === 'collections') return collectionsView(data);
-  if (tab === 'journal') return journalView({ items: data.items, more: data.items.length >= 100 && !data.exhausted });
+  if (tab === 'journal') return journalView({ items: data.items, more: data.items.length >= 100 && !data.exhausted, council: isCouncil() });
   return '';
 }
 
@@ -343,7 +353,7 @@ function drawerMarkup(tab, id, listData) {
     return { wide: tab !== 'applications', markup: html`<div class="ops-drawer-body">${skeleton}</div>` };
   }
   if (tab === 'releases') return { wide: true, markup: releaseDrawer(data, state.cover) };
-  if (tab === 'collections') return { wide: true, markup: collectionDrawer(data) };
+  if (tab === 'collections') return { wide: true, markup: collectionDrawer(data, { council: isCouncil() }) };
   if (tab === 'applications') return { wide: false, markup: applicationDrawer(data) };
   if (tab === 'sbp') return { wide: true, markup: sbpDrawer(data) };
   if (tab === 'members') {

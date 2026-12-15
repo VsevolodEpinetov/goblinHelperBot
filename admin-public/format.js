@@ -60,6 +60,7 @@ export const ROLE_LABELS = {
   admin: 'Совет',
   adminPolls: 'Ведущий опросов',
   adminKs: 'Хранитель кикстартеров',
+  archivist: 'Архивариус',
   polls: 'Голосует в опросах',
   friend: 'Друг логова',
   goblin: 'Гоблин',
@@ -83,6 +84,6 @@ export const ROLE_RANK = { super: 3, adminPlus: 2, admin: 1 };
 export const COUNCIL_ROLES = ['admin', 'adminPlus', 'super'];
 
 /** То же, что GRANTABLE_ROLES в боте: состояния, которые ставят сами флоу, руками не выдаются. */
-export const GRANTABLE_ROLES = ['goblin', 'preapproved', 'friend', 'polls', 'adminPolls', 'adminKs', 'alumni', 'admin', 'adminPlus'];
+export const GRANTABLE_ROLES = ['goblin', 'preapproved', 'friend', 'polls', 'adminPolls', 'adminKs', 'archivist', 'alumni', 'admin', 'adminPlus'];
 
 export const TROPHY_TITLES = { sbp_payment: 'Право на СБП', years_of_service: 'Старожил' };

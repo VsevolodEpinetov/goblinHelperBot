@@ -60,6 +60,10 @@ export interface AuditEntry {
 
 export interface AuditQuery {
   kind?: AuditKind;
+  /** Только эти разделы журнала — для того, кому открыта часть админки. */
+  kinds?: readonly AuditKind[];
+  /** Действия, которые в выдачу не попадают. */
+  exceptActions?: readonly string[];
   target?: { type: AuditTargetType; id: string };
   /** Только записи старше этого id — для подгрузки следующей страницы. */
   beforeId?: number;
@@ -103,6 +107,10 @@ export async function listAudit(query: AuditQuery): Promise<AuditEntry[]> {
       'target.username as target_username',
     );
   if (query.kind) builder = builder.where('admin_audit.kind', query.kind);
+  if (query.kinds) builder = builder.whereIn('admin_audit.kind', [...query.kinds]);
+  if (query.exceptActions?.length) {
+    builder = builder.whereNotIn('admin_audit.action', [...query.exceptActions]);
+  }
   if (query.target) {
     builder = builder.where({
       'admin_audit.target_type': query.target.type,
