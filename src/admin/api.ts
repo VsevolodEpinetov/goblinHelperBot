@@ -82,6 +82,8 @@ async function viewerOf(ctx: RequestContext): Promise<Viewer> {
     await dropSession(ctx.sessionToken);
     throw new HttpError(401, 'no_session');
   }
+  // Через дверь за Cloudflare ходят только архивариусы: совет и его разделы остаются за VPN.
+  if (ctx.door === 'public' && access !== 'archive') throw new HttpError(401, 'no_session');
   return { userId, access };
 }
 
@@ -168,7 +170,8 @@ export function buildRoutes(): Record<string, Handler> {
     'POST /api/session': async (ctx) => {
       const { token } = parse(z.object({ token: z.string().min(20).max(100) }), ctx.body);
       const userId = await consumeLoginToken(token);
-      if (!userId || !accessFor(await getRolesForUser(db, userId))) {
+      const access = userId ? accessFor(await getRolesForUser(db, userId)) : null;
+      if (!userId || !access || (ctx.door === 'public' && access !== 'archive')) {
         throw new HttpError(
           401,
           'bad_link',

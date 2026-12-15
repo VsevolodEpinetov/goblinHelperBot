@@ -24,6 +24,8 @@ export interface RequestContext {
   /** Значение куки сессии, если пришла. */
   sessionToken?: string;
   remoteAddress: string;
+  /** Через какую дверь пришёл запрос: по VPN или через имя за Cloudflare Access. */
+  door: 'private' | 'public';
 }
 
 export interface JsonReply {
@@ -125,6 +127,8 @@ export interface AdminServerOptions {
   cookieName: string;
   /** Кука только по https: включать, когда вход идёт через имя за nginx с сертификатом. */
   secureCookie?: boolean;
+  /** Имя за Cloudflare Access: `admit` проверяет подписанный токен запроса. */
+  publicDoor?: { host: string; admit: (req: IncomingMessage) => Promise<boolean> };
   onError: (err: unknown, path: string) => void;
 }
 
@@ -166,7 +170,16 @@ export function startAdminServer(options: AdminServerOptions): Server {
   };
 
   async function handle(req: IncomingMessage, res: ServerResponse): Promise<void> {
-    if (!allowedHosts.has(req.headers.host ?? '')) {
+    const publicDoor = options.publicDoor;
+    const door = publicDoor && req.headers.host === publicDoor.host ? 'public' : 'private';
+    if (door === 'public') {
+      // Без токена Cloudflare дверь молчит одинаково на любой адрес: что за ней, не узнать.
+      if (!(await publicDoor!.admit(req))) {
+        res.writeHead(404, { ...BASE_HEADERS, 'content-type': 'text/plain; charset=utf-8' });
+        res.end('not found');
+        return;
+      }
+    } else if (!allowedHosts.has(req.headers.host ?? '')) {
       res.writeHead(421, { ...BASE_HEADERS, 'content-type': 'text/plain; charset=utf-8' });
       res.end('wrong host');
       return;
@@ -192,6 +205,7 @@ export function startAdminServer(options: AdminServerOptions): Server {
           body: await readBody({ req, upload: options.uploadRoutes?.has(routeKey) ?? false }),
           sessionToken: readCookie(req.headers.cookie, options.cookieName),
           remoteAddress: clientAddress(req),
+          door,
         });
       } catch (err) {
         if (err instanceof HttpError) {

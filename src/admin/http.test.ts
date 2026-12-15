@@ -66,7 +66,70 @@ const secureServer = startAdminServer({
   onError: () => undefined,
 });
 
+// Третий сервер — с дверью за Cloudflare Access: пускает запрос с верным токеном.
+const doorPort = port + 2;
+const doorServer = startAdminServer({
+  routes: { 'GET /api/door': async (ctx) => ({ body: { door: ctx.door } }) },
+  publicDir: dir,
+  host: '127.0.0.1',
+  port: doorPort,
+  cookieName: 'lair_admin_test',
+  publicDoor: {
+    host: 'door.example',
+    admit: async (req) => req.headers['cf-access-jwt-assertion'] === 'good',
+  },
+  onError: () => undefined,
+});
+
+const throughDoor = (input: { path: string; host: string; token?: string }) =>
+  new Promise<{ status: number | undefined; body: string }>((resolve, reject) => {
+    request(
+      {
+        host: '127.0.0.1',
+        port: doorPort,
+        path: input.path,
+        headers: {
+          host: input.host,
+          ...(input.token ? { 'cf-access-jwt-assertion': input.token } : {}),
+        },
+      },
+      (response) => {
+        let body = '';
+        response.on('data', (chunk) => (body += chunk));
+        response.on('end', () => resolve({ status: response.statusCode, body }));
+      },
+    )
+      .on('error', reject)
+      .end();
+  });
+
+describe('дверь за Cloudflare Access', () => {
+  it('без токена отвечает одинаково на страницу, на API и на несуществующий адрес', async () => {
+    const replies = await Promise.all(
+      ['/', '/api/door', '/api/nothing'].map((path) => throughDoor({ path, host: 'door.example' })),
+    );
+    expect(replies.map((reply) => reply.status)).toEqual([404, 404, 404]);
+    expect(new Set(replies.map((reply) => reply.body)).size).toBe(1);
+  });
+
+  it('с чужим токеном тоже закрыта', async () => {
+    expect((await throughDoor({ path: '/', host: 'door.example', token: 'bad' })).status).toBe(404);
+  });
+
+  it('с верным токеном пускает и помечает запрос как пришедший через неё', async () => {
+    const reply = await throughDoor({ path: '/api/door', host: 'door.example', token: 'good' });
+    expect(reply.status).toBe(200);
+    expect(JSON.parse(reply.body)).toEqual({ door: 'public' });
+  });
+
+  it('запрос по адресу за VPN остаётся частным', async () => {
+    const reply = await throughDoor({ path: '/api/door', host: `127.0.0.1:${doorPort}` });
+    expect(JSON.parse(reply.body)).toEqual({ door: 'private' });
+  });
+});
+
 afterAll(async () => {
+  await new Promise<void>((resolve) => doorServer.close(() => resolve()));
   await new Promise<void>((resolve) => server.close(() => resolve()));
   await new Promise<void>((resolve) => secureServer.close(() => resolve()));
 });

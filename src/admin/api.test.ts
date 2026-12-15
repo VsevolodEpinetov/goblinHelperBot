@@ -85,13 +85,17 @@ const ARCHIVE_ROUTES = new Set([
 ]);
 const SESSION_ROUTES = new Set(['POST /api/session', 'POST /api/logout']);
 
-const call = (route: string, input: { query?: string; body?: unknown } = {}) =>
+const call = (
+  route: string,
+  input: { query?: string; body?: unknown; door?: RequestContext['door'] } = {},
+) =>
   routes[route]!({
     req: {} as RequestContext['req'],
     url: new URL(`http://admin${route.split(' ')[1]}?${input.query ?? 'id=1'}`),
     body: input.body ?? {},
     sessionToken: 'session',
     remoteAddress: 'test',
+    door: input.door ?? 'private',
   });
 
 const failure = async (run: Promise<unknown>): Promise<unknown> =>
@@ -223,6 +227,22 @@ describe('совет', () => {
     const reply = (await call('GET /api/collection')) as { body: typeof card };
     expect(reply.body.priceStars).toBe(500);
     expect(reply.body.guests).toHaveLength(1);
+  });
+
+  it('через дверь за Cloudflare не проходит: её сессия там не действует', async () => {
+    roles.current = ['super'];
+    expect(await failure(call('GET /api/me', { door: 'public' }))).toMatchObject({ status: 401 });
+    expect(await failure(call('GET /api/members', { door: 'public' }))).toMatchObject({
+      status: 401,
+    });
+  });
+
+  it('архивариус через дверь за Cloudflare работает как обычно', async () => {
+    roles.current = ['archivist'];
+    expect(await failure(call('GET /api/releases', { door: 'public' }))).toBeNull();
+    expect(await failure(call('GET /api/members', { door: 'public' }))).toMatchObject({
+      status: 404,
+    });
   });
 
   it('без роли сессия гаснет', async () => {

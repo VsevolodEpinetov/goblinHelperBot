@@ -5,9 +5,15 @@ import { logger } from '../core/observability';
 import { connectRedis, redis } from '../core/redis';
 import { db } from '../db/client';
 
+import {
+  ACCESS_HEADER,
+  createAccessVerifier,
+  readAccessDoor,
+  type AccessDoorConfig,
+} from './access-door';
 import { UPLOAD_ROUTES, buildRoutes } from './api';
 import { configureAuthNamespace } from './auth';
-import { startAdminServer } from './http';
+import { startAdminServer, type AdminServerOptions } from './http';
 import { configureReleaseMedia } from './release-cover';
 import { configureSharing } from './sharing';
 
@@ -29,10 +35,23 @@ const ALIASES = (process.env.ADMIN_ALIASES ?? '')
   .map((name) => name.trim())
   .filter(Boolean);
 const ADMIN_URL = process.env.ADMIN_URL ?? `http://${HOST}:${PORT}`;
+// Вторая дверь для архивариусов: имя за Cloudflare Access. Без трёх настроек её нет.
+const ACCESS_DOOR = readAccessDoor(process.env);
 // Тот же каталог, из которого мини-апка отдаёт обложки и превью релизов.
 const MEDIA_DIR = process.env.ADMIN_MEDIA_DIR ?? process.env.WEB_MEDIA_DIR ?? '/media';
 // Сюда пайплайн кладёт снимок шеринга; в выкат каталог не входит и его переживает.
 const DATA_DIR = process.env.ADMIN_DATA_DIR ?? join(process.cwd(), 'data');
+
+function publicDoorOf(config: AccessDoorConfig): AdminServerOptions['publicDoor'] {
+  const verified = createAccessVerifier({ config });
+  return {
+    host: config.host,
+    admit: (req) => {
+      const token = req.headers[ACCESS_HEADER];
+      return verified(typeof token === 'string' ? token : undefined);
+    },
+  };
+}
 
 async function main(): Promise<void> {
   await connectRedis();
@@ -52,6 +71,7 @@ async function main(): Promise<void> {
     // Порт в имени: прод и стенд на одном адресе, а куки портов не различают.
     cookieName: `lair_admin_${PORT}`,
     secureCookie: ADMIN_URL.startsWith('https://'),
+    publicDoor: ACCESS_DOOR ? publicDoorOf(ACCESS_DOOR) : undefined,
     onError: (err, path) => logger.error({ err, path }, 'admin: запрос упал'),
   });
   server.on('listening', () =>

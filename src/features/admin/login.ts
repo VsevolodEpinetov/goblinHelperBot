@@ -12,11 +12,18 @@ import { logger } from '../../core/observability';
  * /login в личке — ссылка входа в админку совета. Кто не в совете, получает
  * тишину, как на любую незнакомую команду: иначе по ответу видно состав совета.
  * Адрес админки берётся из ADMIN_URL; без него ссылку собрать не из чего.
+ * Архивариус получает адрес двери за Cloudflare Access (ADMIN_PUBLIC_URL), если она заведена:
+ * до адреса совета за VPN ему не дойти.
  */
-export async function handleLogin(ctx: Context, adminUrl: string | undefined): Promise<void> {
+export async function handleLogin(
+  ctx: Context,
+  urls: { council: string | undefined; archive?: string | undefined },
+): Promise<void> {
   if (ctx.chat?.type !== 'private' || !ctx.from) return;
   const roles: string[] = ctx.state.roles ?? [];
-  if (!accessFor(roles)) return;
+  const access = accessFor(roles);
+  if (!access) return;
+  const adminUrl = access === 'archive' && urls.archive ? urls.archive : urls.council;
   if (!adminUrl) {
     logger.warn({ userId: ctx.from.id }, 'admin: /login без ADMIN_URL');
     await ctx.reply('Адрес админки не настроен — нужен ADMIN_URL в окружении бота.');
@@ -28,5 +35,7 @@ export async function handleLogin(ctx: Context, adminUrl: string | undefined): P
 }
 
 export function registerAdminLogin(bot: Telegraf): void {
-  bot.command('login', (ctx) => handleLogin(ctx, process.env.ADMIN_URL));
+  bot.command('login', (ctx) =>
+    handleLogin(ctx, { council: process.env.ADMIN_URL, archive: process.env.ADMIN_PUBLIC_URL }),
+  );
 }
