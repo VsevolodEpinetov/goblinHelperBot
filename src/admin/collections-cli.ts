@@ -37,6 +37,8 @@ export const SyncInput = z.object({
         status: z.enum(COLLECTION_STATUSES).optional(),
         archivist: z.string().max(100).nullish(),
         scanned: z.boolean().default(false),
+        /** Месяцы, в которые студия есть в источниках; нет поля — прежний список не трогаем. */
+        sourcePeriods: z.array(PERIOD).max(600).optional(),
       }),
     )
     .default([]),
@@ -157,6 +159,12 @@ export async function syncCollections(
       can_post: entry.canPost,
       lair_names: JSON.stringify(entry.lairNames),
       ...(entry.scanned ? { scanned_at: db.fn.now() } : {}),
+      ...(entry.sourcePeriods
+        ? {
+            source_periods: JSON.stringify([...new Set(entry.sourcePeriods)].sort()),
+            sources_checked_at: db.fn.now(),
+          }
+        : {}),
     };
     if (existing) {
       await db('collections')
@@ -171,8 +179,8 @@ export async function syncCollections(
       updated += 1;
       continue;
     }
-    const status = entry.status ?? (entry.chatId ? 'actual' : 'taken');
-    const auto = status === 'actual' && entry.canPost;
+    const status = entry.status ?? (entry.chatId ? 'kept' : 'taken');
+    const auto = status === 'kept' && entry.canPost;
     const [created] = await db('collections')
       .insert({
         ...live,
@@ -281,7 +289,7 @@ export async function recordBuild(result: z.infer<typeof BuildResult>): Promise<
     .update({
       chat_id: result.chatId,
       title: result.title ?? row.studio,
-      status: 'actual',
+      status: 'kept',
       lair_role: 'creator',
       can_post: true,
       auto_fill: true,

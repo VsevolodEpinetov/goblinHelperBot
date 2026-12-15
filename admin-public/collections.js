@@ -3,18 +3,20 @@ import { capital, params, periodLabel } from './format.js';
 import { mediaSrc } from './cover.js';
 import { rosterPeople, rosterTitle } from './rosters.js';
 
+/** Ручной статус — намерение. Актуальна ли коллекция, админка считает сама: см. completeness. */
 export const COLLECTION_STATUS = {
-  actual: { label: 'Актуальна', tone: 'ok', icon: 'circle-check' },
-  archive: { label: 'Архив', tone: '', icon: 'archive' },
+  kept: { label: 'Ведётся', tone: '', icon: 'history' },
+  taken: { label: 'Занята', tone: '', icon: 'flag' },
   frozen: { label: 'Заморожена', tone: '', icon: 'clock' },
-  working: { label: 'В работе', tone: 'warn', icon: 'hourglass' },
-  taken: { label: 'Занята', tone: 'warn', icon: 'flag' },
+  archive: { label: 'Архив', tone: '', icon: 'archive' },
 };
-const STATUS_ORDER = ['actual', 'working', 'taken', 'frozen', 'archive'];
+const STATUS_ORDER = ['kept', 'taken', 'frozen', 'archive'];
+/** Отставание важно, пока коллекцию ведут; у замороженной и архивной это просто граница. */
+const TRACKED = new Set(['kept', 'taken']);
 const ROLE_LABELS = { creator: 'владелец', admin: 'админ', member: 'участник', none: 'не состоит' };
 const FILTERS = [
   ['all', 'Все'],
-  ['gaps', 'С пробелами'],
+  ['behind', 'Неполные'],
   ['queue', 'В очереди'],
   ['nochannel', 'Без канала'],
 ];
@@ -51,7 +53,7 @@ function shown(items) {
   const text = (query.get('q') ?? '').trim().toLowerCase();
   return items.filter((collection) => {
     if (text && !`${collection.studio} ${collection.title ?? ''} ${collection.archivist ?? ''}`.toLowerCase().includes(text)) return false;
-    if (filter === 'gaps') return collection.missing > 0;
+    if (filter === 'behind') return TRACKED.has(collection.status) && ['behind', 'gaps'].includes(collection.completeness.state);
     if (filter === 'queue') return collection.queued > 0 || collection.buildStatus === 'queued' || collection.buildStatus === 'building';
     if (filter === 'nochannel') return !collection.hasChannel;
     return true;
@@ -65,9 +67,25 @@ function gapCell(collection) {
     if (collection.buildStatus === 'failed') return html`<span class="ops-status danger">${icon('circle-alert')}сборка не вышла</span>`;
     return html`<span class="t3">канала нет</span>`;
   }
-  if (!collection.missing) return html`<span class="t3">всё на месте</span>`;
-  return html`<span class="ops-status warn">${icon('circle-alert')}${collection.missing} ${plural(collection.missing, ['месяц', 'месяца', 'месяцев'])}</span>
-    ${collection.queued ? html`<span class="ops-sub">в очереди ${collection.queued}</span>` : ''}`;
+  return html`${completenessBadge(collection)}
+    ${collection.queued ? html`<div class="ops-sub">в очереди ${collection.queued}</div>` : ''}`;
+}
+
+const monthsCount = (count) => `${count} ${plural(count, ['месяц', 'месяца', 'месяцев'])}`;
+
+/** «Полная», «отстаёт на 3 месяца, с октября 2026», «пробелы: 2». */
+export function completenessBadge(collection) {
+  const { state, lastHeld, behind, holes } = collection.completeness;
+  if (state === 'unknown') return html`<span class="t3">в источниках не найдена</span>`;
+  if (state === 'full') return html`<span class="ops-status ok">${icon('circle-check')}полная</span>`;
+  if (!TRACKED.has(collection.status)) {
+    return html`<span class="t3">${lastHeld ? `до ${periodLabel(lastHeld)}` : 'пустая'}</span>`;
+  }
+  if (state === 'behind') {
+    return html`<span class="ops-status warn" title="Не хватает: ${behind.map((period) => periodLabel(period)).join(', ')}">${icon('circle-alert')}отстаёт на ${monthsCount(behind.length)}</span>
+      <div class="ops-sub">${lastHeld ? `последний: ${periodLabel(lastHeld)}` : 'пока пустая'}${holes.length ? `, ещё пробелов ${holes.length}` : ''}</div>`;
+  }
+  return html`<span class="ops-status warn" title="Пропущены: ${holes.map((period) => periodLabel(period)).join(', ')}">${icon('circle-alert')}пробелы: ${monthsCount(holes.length)}</span>`;
 }
 
 export function collectionsTable(data) {
@@ -77,7 +95,7 @@ export function collectionsTable(data) {
   if (!rows.length) return html`<div class="ops-empty">${icon('search-x')}Под отбор ничего не попало</div>`;
   return html`<div class="${classes('ops-table', narrow ? 'cols-releases-narrow' : 'cols-collections')}">
     <div class="ops-tr ops-thead"><span></span><span>Студия</span>
-      ${narrow ? '' : html`<span>Статус</span><span>Архивариус</span><span class="right">Релизов</span><span>Не хватает из логова</span><span>Гоблин Шеф</span>`}</div>
+      ${narrow ? '' : html`<span>Статус</span><span>Архивариус</span><span class="right">Релизов</span><span>Полнота</span><span>Гоблин Шеф</span>`}</div>
     ${STATUS_ORDER.flatMap((status) => rows.filter((collection) => collection.status === status)).map(
       (collection) => html`<div class="${classes('ops-tr clickable middle', collection.id === openId && 'is-selected')}" data-open-id="${collection.id}">
         ${thumb(collection)}
@@ -98,7 +116,8 @@ export function collectionsTable(data) {
 export function collectionsView(data) {
   const query = params();
   const filter = query.get('filter') ?? 'all';
-  const gaps = data.items.reduce((sum, collection) => sum + collection.missing, 0);
+  const tracked = data.items.filter((collection) => collection.hasChannel && TRACKED.has(collection.status));
+  const full = tracked.filter((collection) => collection.completeness.state === 'full').length;
   return html`<div class="ops-toolbar">
       <div class="ops-row">
       <label class="ops-input ops-search">${icon('search')}<input id="collection-search" type="search" placeholder="Студия или архивариус" value="${query.get('q') ?? ''}" autocomplete="off" /></label>
@@ -112,7 +131,7 @@ export function collectionsView(data) {
       </div>
       </div>
     </div>
-    <div class="ops-hint collection-summary">Коллекций ${data.items.length}, с каналом ${data.items.filter((collection) => collection.hasChannel).length}. Месяцев логова, которых в коллекциях нет: ${gaps}.</div>
+    <div class="ops-hint collection-summary">Коллекций ${data.items.length}, с каналом ${data.items.filter((collection) => collection.hasChannel).length}. Из тех, что ведутся, полных ${full} из ${tracked.length}.</div>
     <div id="collections-table">${collectionsTable(data)}</div>`;
 }
 
@@ -141,6 +160,8 @@ function fillCell({ collection, month }) {
   if (month.packs.length) {
     return fill?.status === 'done' && FILL_SOURCE[fill.source] ? html`<span class="t3">${FILL_SOURCE[fill.source]}</span>` : '';
   }
+  // Релиз был, просто в месяц логова его не залили: пометка «не было» тут неправда.
+  if (!month.lair && month.inSources) return '';
   if (!month.lair) {
     return html`<button type="button" class="ops-chip" data-collection-skip="${month.period}" aria-pressed="${String(month.skipped)}">Релиза не было</button>`;
   }
@@ -192,7 +213,7 @@ function monthsBlock(collection) {
     <div class="ops-table cols-collection-months">
       <div class="ops-tr ops-thead"><span>Месяц</span><span>В коллекции</span><span>В логове</span><span></span></div>
       ${[...collection.months].reverse().map((month) => {
-        const gap = collection.hasChannel && month.lair && !month.packs.length;
+        const gap = collection.hasChannel && (month.lair || month.inSources) && !month.skipped && !month.packs.length;
         return html`<div class="${classes('ops-tr', gap && 'is-attn')}">
           <span class="strong">${capital(periodLabel(month.period))}</span>
           <div class="ops-cell">${month.packs.length
@@ -200,7 +221,9 @@ function monthsBlock(collection) {
             : html`<span class="${classes(gap ? 'ops-status warn' : 't3')}">${gap ? icon('circle-alert') : ''}нет</span>`}</div>
           <span>${month.lair
             ? html`<a href="?tab=releases&id=${month.lair.releaseId}" data-tab-link>${month.lair.tier === 'plus' ? 'в расширенном' : 'есть'}</a>`
-            : html`<span class="t3">нет</span>`}</span>
+            : month.inSources && !month.packs.length
+              ? html`<span class="t3" title="Студия выпустила релиз, но в месяц логова его ещё не залили: отметь в «Шеринге»">в источниках</span>`
+              : html`<span class="t3">нет</span>`}</span>
           <div class="share-marks">${fillCell({ collection, month })}</div>
         </div>`;
       })}
@@ -213,6 +236,7 @@ export function collectionDrawer(collection, { council }) {
       <div class="grow">
         <div class="ops-drawer-title">${collection.studio}</div>
         <div class="ops-meta">
+          ${collection.hasChannel ? completenessBadge(collection) : ''}
           ${collection.hasChannel
             ? html`<span>${collection.releases} ${plural(collection.releases, ['релиз', 'релиза', 'релизов'])} в канале</span>
                 ${collection.loose ? html`<span>вне месяцев ${collection.loose}</span>` : ''}

@@ -17,6 +17,7 @@ import {
   monthDrawer,
   monthsView,
   releaseDrawer,
+  releasesTable,
   releasesView,
   sbpDrawer,
   sbpView,
@@ -73,6 +74,8 @@ const state = {
   // Выбранная, но ещё не применённая обложка: { releaseId, kind: 'file', blob, url } или
   // { releaseId, kind: 'frames', names, blob, url } — blob и url появляются, когда картинка из выбранных кадров собрана.
   cover: null,
+  // Месяцы на «Релизах», раскрытые или свёрнутые руками (свёрнутый последний — с минусом).
+  releaseMonths: new Set(),
 };
 
 // --- данные: кэш по адресу запроса --------------------------------------------
@@ -310,14 +313,19 @@ function renderBody(tab) {
   }
   // Список участников рисуется отдельно от панели поиска, иначе поле теряет фокус на каждой букве.
   const query = params();
-  // У коллекций то же самое: в панели живут поиск и поле новой студии.
-  const ownSearch = tab === 'collections';
+  // У коллекций и релизов то же самое: в панели живут поиск и выбор.
+  const ownSearch = tab === 'collections' || tab === 'releases';
   const ownTable = tab === 'members' || ownSearch;
   const key = `${tab}|${path}|${ownSearch ? '' : query.get('filter')}|${ownTable ? '' : query.get('id')}|${ownSearch ? '' : JSON.stringify(data).length}`;
   if (key !== renderedBodyKey || !ownTable) patch(body, bodyMarkup(tab, data));
   renderedBodyKey = key;
   if (tab === 'members') patch(document.getElementById('members-table'), membersTable(data));
-  if (ownSearch) {
+  if (tab === 'releases' && data.items.length) {
+    patch(document.getElementById('releases-table'), releasesTable(data, state.releaseMonths));
+    mountReleaseMonth(data);
+    for (const button of body.querySelectorAll('[data-release-tier]')) button.setAttribute('aria-pressed', String(button.dataset.releaseTier === (query.get('tier') ?? 'all')));
+  }
+  if (tab === 'collections') {
     patch(document.getElementById('collections-table'), collectionsTable(data));
     for (const chip of body.querySelectorAll('[data-filter="filter"]')) chip.setAttribute('aria-pressed', String(chip.dataset.value === (query.get('filter') ?? 'all')));
   }
@@ -429,6 +437,28 @@ function render() {
   renderHeader(tab);
   const listData = renderBody(tab);
   renderDrawer(tab, listData);
+}
+
+/** Выбор месяца на «Релизах»: ставится один раз, дальше живёт сам, как поле поиска. */
+function mountReleaseMonth(data) {
+  const slot = body.querySelector('[data-slot="release-month"]');
+  if (!slot || slot.childElementCount) return;
+  const periods = [...new Set(data.items.map((release) => release.period))];
+  slot.append(
+    searchSelect({
+      options: [
+        { value: '', label: 'Все месяцы' },
+        ...periods.map((period) => ({
+          value: period,
+          label: capital(periodLabel(period)),
+          hint: `релизов ${data.items.filter((release) => release.period === period).length}`,
+        })),
+      ],
+      value: params().get('month') ?? '',
+      placeholder: 'Месяц',
+      onChange: (period) => navigate({ month: period || null }, { replace: true }),
+    }),
+  );
 }
 
 // --- выпадающие списки в карточке участника ------------------------------------
@@ -805,6 +835,22 @@ document.addEventListener('click', async (event) => {
     const period = collectionFill.dataset.collectionFill;
     return mutate(collectionFill, '/api/collection/fill', { id: Number(params().get('id')), periods: [period], on }, on ? `В очереди: ${periodLabel(period)}` : 'Снято с очереди');
   }
+  const releaseTier = target.closest('[data-release-tier]');
+  if (releaseTier) return navigate({ tier: releaseTier.dataset.releaseTier === 'all' ? null : releaseTier.dataset.releaseTier }, { replace: true });
+  const releaseMonth = target.closest('[data-release-month]');
+  if (releaseMonth) {
+    // Последний месяц раскрыт сам: его сворачивание помним отдельной меткой.
+    const period = releaseMonth.dataset.releaseMonth;
+    const expanded = releaseMonth.getAttribute('aria-expanded') === 'true';
+    const latest = cache.get('/api/releases')?.items[0]?.period;
+    state.releaseMonths.delete(period);
+    state.releaseMonths.delete(`-${period}`);
+    if (!expanded) state.releaseMonths.add(period);
+    else if (period === latest) state.releaseMonths.add(`-${period}`);
+    const data = cache.get('/api/releases');
+    if (data) patch(document.getElementById('releases-table'), releasesTable(data, state.releaseMonths));
+    return;
+  }
   const collectionSkip = target.closest('[data-collection-skip]');
   if (collectionSkip) {
     const on = collectionSkip.getAttribute('aria-pressed') !== 'true';
@@ -851,6 +897,15 @@ document.addEventListener('input', (event) => {
     else next.delete(shareParam);
     history.replaceState(null, '', `?${next}`);
     mountSharing({ selected: next.get('id'), month: next.get('month') });
+    return;
+  }
+  if (event.target.id === 'release-search') {
+    const next = params();
+    if (event.target.value) next.set('q', event.target.value);
+    else next.delete('q');
+    history.replaceState(null, '', `?${next}`);
+    const data = cache.get('/api/releases');
+    if (data) patch(document.getElementById('releases-table'), releasesTable(data, state.releaseMonths));
     return;
   }
   if (event.target.id === 'collection-search') {

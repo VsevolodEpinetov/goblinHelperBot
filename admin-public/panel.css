@@ -688,3 +688,23 @@ label.ops-btn {
   justify-content: flex-end;
   gap: 6px;
 }
+
+/* Месяцы на «Релизах» сворачиваются заголовком. */
+.release-group > i {
+  transform: rotate(-90deg);
+  transition: transform 0.15s ease;
+}
+.release-group[aria-expanded='true'] > i {
+  transform: none;
+}
+@media (prefers-reduced-motion: reduce) {
+  .release-group > i {
+    transition: none;
+  }
+}
+.release-group:hover {
+  color: var(--text2);
+}
+.release-month {
+  width: 240px;
+}

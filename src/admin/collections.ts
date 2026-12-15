@@ -3,6 +3,7 @@ import { recordAudit } from '../features/audit';
 import { grantCollectionAccess } from '../features/collections/access';
 import { groupMessageUrl } from '../web/data';
 
+import { completenessOf, type Completeness } from './collection-completeness';
 import { orderOf, periodRange } from './collection-order';
 import { HttpError } from './http';
 import { readRoster, type RosterCard } from './rosters';
@@ -14,7 +15,8 @@ import { readRoster, type RosterCard } from './rosters';
  * (см. collections-cli.ts), админка только показывает и ставит задачи.
  */
 
-export const COLLECTION_STATUSES = ['actual', 'archive', 'frozen', 'working', 'taken'] as const;
+/** Намерение, а не факт: «ведётся», «занята», «заморожена», «архив». Полноту админка считает сама. */
+export const COLLECTION_STATUSES = ['kept', 'taken', 'frozen', 'archive'] as const;
 export type CollectionStatus = (typeof COLLECTION_STATUSES)[number];
 export type LairRole = 'creator' | 'admin' | 'member' | 'none';
 export type BuildStatus = 'queued' | 'building' | 'done' | 'failed';
@@ -40,6 +42,8 @@ export interface CollectionItem {
   missing: number;
   /** Сколько из них уже стоит в очереди. */
   queued: number;
+  /** Всё ли, что студия выпустила, лежит в коллекции. */
+  completeness: Completeness;
   cover: string | null;
   /** Цена доступа в звёздах; пусто — не продаётся. */
   priceStars: number | null;
@@ -65,6 +69,8 @@ export interface CollectionMonth {
   /** Релиз этого месяца в логове. Пусто — в логове его нет. */
   lair: { releaseId: number; studio: string; tier: string; cover: string | null } | null;
   fill: { status: FillStatus; source: FillSource; note: string | null } | null;
+  /** Студия есть в источниках за этот месяц: релиз был, даже если в логове его нет. */
+  inSources: boolean;
   /** Совет или архивариус пометил: в этом месяце студия ничего не выпускала. */
   skipped: boolean;
   /** Раньше последнего лежащего месяца: по порядку его в канал уже не поставить. */
@@ -106,6 +112,8 @@ interface CollectionRow {
   build_status: BuildStatus | null;
   build_note: string | null;
   scanned_at: Date | null;
+  source_periods: string[];
+  sources_checked_at: Date | null;
   price_stars: number | null;
   price_rub: number | null;
   seat_limit: number | null;
@@ -182,9 +190,10 @@ function summarize(input: {
   items: ItemRow[];
   fills: FillRow[];
   lair: Map<string, LairReleaseRow>;
+  skips: string[];
 }): CollectionItem {
   const { row, items, fills, lair } = input;
-  const have = new Set(items.map((item) => item.period).filter(Boolean));
+  const have = new Set(items.map((item) => item.period).filter((p): p is string => Boolean(p)));
   const missing = [...lair.keys()].filter((period) => !have.has(period));
   const open = new Set(fills.filter((fill) => OPEN_FILL.has(fill.status)).map((f) => f.period));
   const latest = items.reduce<ItemRow | null>(
@@ -207,6 +216,13 @@ function summarize(input: {
     releases: items.length,
     missing: row.chat_id ? missing.length : 0,
     queued: missing.filter((period) => open.has(period)).length,
+    completeness: completenessOf({
+      hasChannel: Boolean(row.chat_id),
+      held: have,
+      skipped: new Set(input.skips),
+      sources: row.source_periods,
+      lair: [...lair.keys()],
+    }),
     cover: latest?.cover ?? null,
     priceStars: row.price_stars,
     priceRub: row.price_rub,
@@ -226,19 +242,24 @@ function groupBy<Row extends { collection_id: number }>(rows: Row[]): Map<number
 
 export async function listCollections(): Promise<CollectionItem[]> {
   const rows: CollectionRow[] = await db('collections').orderBy('studio');
-  const [items, fills, byName] = await Promise.all([
+  const [items, fills, byName, skips] = await Promise.all([
     db('collection_items').select('collection_id', 'period', 'pack', 'message_id', 'cover'),
     db('collection_fills').select('id', 'collection_id', 'period', 'status', 'source', 'note'),
     lairReleases(rows),
+    db('collection_skips').select('collection_id', 'period') as Promise<
+      Array<{ collection_id: number; period: string }>
+    >,
   ]);
   const itemsOf = groupBy<ItemRow>(items);
   const fillsOf = groupBy<FillRow>(fills);
+  const skipsOf = groupBy(skips);
   return rows.map((row) =>
     summarize({
       row,
       items: itemsOf.get(row.id) ?? [],
       fills: fillsOf.get(row.id) ?? [],
       lair: lairByPeriod(row, byName),
+      skips: (skipsOf.get(row.id) ?? []).map((skip) => skip.period),
     }),
   );
 }
@@ -261,7 +282,8 @@ export async function readCollection(id: number): Promise<CollectionCard | null>
   const fillOf = new Map(fills.map((fill) => [fill.period, fill]));
   const held = new Set(items.map((item) => item.period).filter((p): p is string => Boolean(p)));
   const skipped = new Set(skips);
-  const known = [...new Set([...lair.keys(), ...held, ...skipped])].sort();
+  const sources = new Set(row.source_periods);
+  const known = [...new Set([...lair.keys(), ...held, ...skipped, ...sources])].sort();
   // Весь календарный ряд: пропуск между месяцами виден строкой, а не отсутствием строки.
   const [firstKnown, lastKnown] = [known[0], known[known.length - 1]];
   const periods = firstKnown && lastKnown ? periodRange({ from: firstKnown, to: lastKnown }) : [];
@@ -287,13 +309,14 @@ export async function readCollection(id: number): Promise<CollectionCard | null>
           }
         : null,
       fill: fill ? { status: fill.status, source: fill.source, note: fill.note } : null,
+      inSources: sources.has(period),
       skipped: skipped.has(period),
       late: order.late,
       waitsFor: order.waitsFor,
     };
   });
   return {
-    ...summarize({ row, items, fills, lair }),
+    ...summarize({ row, items, fills, lair, skips }),
     aliases: row.aliases,
     lairNames: row.lair_names,
     channelUrl: groupMessageUrl(row.chat_id, '1')?.replace(/\/1$/, '') ?? null,

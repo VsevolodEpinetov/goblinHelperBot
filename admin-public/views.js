@@ -679,15 +679,55 @@ function releaseThumb(release) {
     : html`<span class="release-thumb empty">${icon('image')}</span>`;
 }
 
+export const RELEASE_TIERS = [
+  ['all', 'Все'],
+  ['regular', 'Обычная группа'],
+  ['plus', 'Расширенная'],
+];
+
+/** Поиск и выбор месяца живут отдельно от таблицы: иначе поле теряет фокус на каждой букве. */
 export function releasesView(data) {
-  const openId = Number(params().get('id'));
+  if (!data.items.length) return html`<div class="ops-empty">${icon('package')}Релизы в Логово ещё не публиковались</div>`;
+  return html`<div class="ops-toolbar">
+      <div class="ops-row">
+        <label class="ops-input ops-search">${icon('search')}<input id="release-search" type="search" placeholder="Студия или название пака" value="${params().get('q') ?? ''}" autocomplete="off" /></label>
+        <div class="release-month" data-slot="release-month"></div>
+        <div class="ops-seg" role="group" aria-label="Куда идёт релиз">
+          ${RELEASE_TIERS.map(([value, label]) => html`<button type="button" data-release-tier="${value}" aria-pressed="${String((params().get('tier') ?? 'all') === value)}">${label}</button>`)}
+        </div>
+      </div>
+    </div>
+    <div id="releases-table"></div>`;
+}
+
+const releaseMatches = (release, needle) =>
+  !needle || [release.studio, release.pack].some((text) => (text ?? '').toLowerCase().includes(needle));
+
+/**
+ * Месяцы свёрнуты, кроме последнего и тех, что раскрыли руками (`open`).
+ * Поиск или выбранный месяц раскрывают всё найденное: искомое не должно прятаться под заголовком.
+ */
+export function releasesTable(data, open) {
+  const query = params();
+  const openId = Number(query.get('id'));
   const narrow = Boolean(openId);
-  const periods = [...new Set(data.items.map((release) => release.period))];
-  if (!periods.length) return html`<div class="ops-empty">${icon('package')}Релизы в Логово ещё не публиковались</div>`;
+  const needle = (query.get('q') ?? '').trim().toLowerCase();
+  const month = query.get('month');
+  const tier = query.get('tier');
+  const narrowed = Boolean(needle || month);
+  const items = data.items.filter(
+    (release) => (!month || release.period === month) && (!tier || release.tier === tier) && releaseMatches(release, needle),
+  );
+  const periods = [...new Set(items.map((release) => release.period))];
+  const latest = data.items[0]?.period;
+  if (!periods.length) return html`<div class="ops-empty">${icon('search')}Ничего не нашлось. Попробуй другое название или месяц</div>`;
   return html`${periods.map((period) => {
-    const releases = data.items.filter((release) => release.period === period);
-    return html`<div class="ops-group-head">${icon('calendar')}${capital(periodLabel(period))}<span class="ops-count">${releases.length}</span></div>
-      <div class="${classes('ops-table', narrow ? 'cols-releases-narrow' : 'cols-releases')}">
+    const releases = items.filter((release) => release.period === period);
+    const expanded = narrowed || open.has(period) || (period === latest && !open.has(`-${period}`)) || releases.some((release) => release.id === openId);
+    return html`<button type="button" class="ops-group-head release-group" data-release-month="${period}" aria-expanded="${String(expanded)}">
+        ${icon('chevron-down')}${capital(periodLabel(period))}<span class="ops-count">${releases.length}</span></button>
+      ${expanded
+        ? html`<div class="${classes('ops-table', narrow ? 'cols-releases-narrow' : 'cols-releases')}">
         <div class="ops-tr ops-thead"><span></span><span>Студия</span>
           ${narrow ? '' : html`<span>Пост в канале</span><span class="right">Моделей</span><span class="right">Опубликован</span>`}</div>
         ${releases.map(
@@ -706,7 +746,8 @@ export function releasesView(data) {
                   <span class="num right t3">${clock(release.publishedAt)}</span>`}
           </div>`,
         )}
-      </div>`;
+      </div>`
+        : ''}`;
   })}`;
 }
 
