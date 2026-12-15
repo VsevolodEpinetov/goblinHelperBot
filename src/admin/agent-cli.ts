@@ -1,0 +1,122 @@
+import { z } from 'zod';
+
+import { db } from '../db/client';
+
+import { STEP_KINDS } from './agent-queue';
+
+/**
+ * Вход агента в журнал шагов: события построчно в JSON, пачкой со стандартного ввода.
+ *
+ *   ssh <сервер> 'docker exec -i <контейнер> node dist/admin/agent-cli.js --events' < steps.jsonl
+ *
+ * Повторно присланное событие пропускается по id. Старше девяноста дней — стираются.
+ */
+
+const PERIOD = z.string().regex(/^\d{4}_(0[1-9]|1[0-2])$/);
+const KEEP_DAYS = 90;
+
+export const AgentEventInput = z.object({
+  id: z.string().uuid(),
+  at: z.string().datetime(),
+  type: z.enum(['plan', 'start', 'end', 'progress', 'wait']),
+  ym: z
+    .string()
+    .regex(/^\d{6}$/)
+    .optional(),
+  studio: z.string().max(200).optional(),
+  kind: z.enum(STEP_KINDS as unknown as [string, ...string[]]).optional(),
+  source: z.string().max(32).nullish(),
+  bytes: z.number().nonnegative().nullish(),
+  done: z.number().nonnegative().nullish(),
+  ok: z.boolean().nullish(),
+  note: z.string().nullish(),
+  items: z
+    .array(
+      z.object({
+        studio: z.string().max(200),
+        source: z.string().max(32),
+        bytes: z.number().nonnegative(),
+        files: z.number().int().nonnegative(),
+        built: z.boolean(),
+      }),
+    )
+    .max(500)
+    .optional(),
+});
+
+const periodOf = (ym: string | undefined): string | null => {
+  if (!ym) return null;
+  const period = `${ym.slice(0, 4)}_${ym.slice(4)}`;
+  return PERIOD.safeParse(period).success ? period : null;
+};
+
+export async function recordEvents(lines: string[]): Promise<{ saved: number; skipped: number }> {
+  let skipped = 0;
+  const rows = lines.flatMap((line) => {
+    const parsed = AgentEventInput.safeParse(JSON.parse(line));
+    if (!parsed.success) {
+      skipped += 1;
+      return [];
+    }
+    const event = parsed.data;
+    return [
+      {
+        id: event.id,
+        at: new Date(event.at),
+        type: event.type,
+        period: periodOf(event.ym),
+        studio: event.studio ?? null,
+        kind: event.kind ?? null,
+        source: event.source ?? null,
+        bytes: event.bytes === undefined || event.bytes === null ? null : Math.round(event.bytes),
+        done: event.done === undefined || event.done === null ? null : Math.round(event.done),
+        ok: event.ok ?? null,
+        note: event.note ? event.note.slice(0, 250) : null,
+        items: event.items ? JSON.stringify(event.items) : null,
+      },
+    ];
+  });
+  let saved = 0;
+  for (let offset = 0; offset < rows.length; offset += 500) {
+    const inserted = await db('agent_events')
+      .insert(rows.slice(offset, offset + 500))
+      .onConflict('id')
+      .ignore()
+      .returning('id');
+    saved += inserted.length;
+  }
+  await db('agent_events')
+    .where('at', '<', new Date(Date.now() - KEEP_DAYS * 86400_000))
+    .delete();
+  return { saved, skipped };
+}
+
+function readStdin(): Promise<string> {
+  return new Promise((resolve, reject) => {
+    let text = '';
+    process.stdin.setEncoding('utf8');
+    process.stdin.on('data', (chunk) => (text += chunk));
+    process.stdin.on('end', () => resolve(text));
+    process.stdin.on('error', reject);
+  });
+}
+
+async function main(): Promise<string> {
+  if (!process.argv.includes('--events')) throw new Error('нужен режим: --events');
+  const lines = (await readStdin()).split('\n').filter((line) => line.trim());
+  const result = await recordEvents(lines);
+  return `events: saved ${result.saved}, skipped ${result.skipped}`;
+}
+
+if (require.main === module) {
+  main()
+    .then(async (reply) => {
+      await db.destroy();
+      process.stdout.write(reply + '\n', () => process.exit(0));
+    })
+    .catch(async (err: unknown) => {
+      console.error(err instanceof Error ? err.message : err);
+      await db.destroy();
+      process.exit(1);
+    });
+}

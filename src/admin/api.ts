@@ -14,6 +14,7 @@ import {
   setMonth,
   setRole,
 } from './actions';
+import { readAgentQueue } from './agent-queue';
 import {
   accessFor,
   consumeLoginToken,
@@ -427,6 +428,8 @@ export function buildRoutes(): Record<string, Handler> {
     }),
 
     'GET /api/releases': archive(async () => ({ body: { items: await listReleases() } })),
+
+    'GET /api/queue': archive(async () => ({ body: await readAgentQueue() })),
 
     'GET /api/release': archive(async (ctx) => {
       const release = await readRelease(idParam(ctx.url));

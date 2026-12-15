@@ -4,6 +4,7 @@ import { GRANTABLE_ROLES, ROLE_LABELS, ROLE_RANK, TROPHY_TITLES, capital, grantC
 import { COLLAGE_LIMIT, buildCover, toJpeg } from './cover.js';
 import { SHARING_SHELL, applyMarks, loadSharing, mountSharing, sharing, snapshotStatus, studioDrawer, toggledSources } from './sharing.js';
 import { collectionDrawer, collectionsTable, collectionsView } from './collections.js';
+import { queueView } from './queue.js';
 import { chatDrawer } from './rosters.js';
 import {
   applicationDrawer,
@@ -46,6 +47,7 @@ const SECTIONS = [
       { key: 'releases', label: 'Релизы', icon: 'package', archive: true },
       { key: 'sharing', label: 'Шеринг', icon: 'grid-3x3', archive: true },
       { key: 'collections', label: 'Коллекции', icon: 'archive', archive: true },
+      { key: 'queue', label: 'Очередь агента', icon: 'hourglass', archive: true },
     ],
   },
   { title: 'Совет', items: [{ key: 'journal', label: 'Журнал', icon: 'history', archive: true }] },
@@ -166,6 +168,7 @@ function listPath(tab) {
   if (tab === 'members') return '/api/members';
   if (tab === 'months') return '/api/months';
   if (tab === 'releases') return '/api/releases';
+  if (tab === 'queue') return '/api/queue';
   if (tab === 'collections') return '/api/collections';
   if (tab === 'journal') {
     const kind = query.get('kind');
@@ -265,6 +268,7 @@ function bodyMarkup(tab, data) {
   if (tab === 'members') return membersView();
   if (tab === 'months') return monthsView(data);
   if (tab === 'releases') return releasesView(data);
+  if (tab === 'queue') return queueView(data);
   if (tab === 'collections') return collectionsView(data);
   if (tab === 'journal') return journalView({ items: data.items, more: data.items.length >= 100 && !data.exhausted, council: isCouncil() });
   return '';

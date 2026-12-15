@@ -45,6 +45,7 @@ vi.mock('./data');
 vi.mock('./expulsions');
 vi.mock('./rosters');
 vi.mock('./titles');
+vi.mock('./agent-queue', () => ({ readAgentQueue: async () => ({ items: [] }) }));
 vi.mock('./sharing', () => ({ readSharingSnapshot: async () => Buffer.from('x') }));
 vi.mock('./sharing-marks', () => ({
   listSharingMarks: async () => [],
@@ -82,6 +83,7 @@ const ARCHIVE_ROUTES = new Set([
   'POST /api/collection/fill',
   'POST /api/collection/skip',
   'GET /api/journal',
+  'GET /api/queue',
 ]);
 const SESSION_ROUTES = new Set(['POST /api/session', 'POST /api/logout']);
 

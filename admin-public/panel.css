@@ -708,3 +708,47 @@ label.ops-btn {
 .release-month {
   width: 240px;
 }
+
+/* «Очередь»: что агент делает сейчас, очередь сборки и куда уходит время. */
+.queue-page {
+  padding: 16px 24px 32px;
+}
+.queue-now {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 14px 16px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--surface);
+}
+.queue-bar {
+  display: block;
+  height: 6px;
+  border-radius: 3px;
+  background: var(--line2);
+  overflow: hidden;
+  min-width: 60px;
+}
+.queue-bar > span {
+  display: block;
+  height: 100%;
+  background: var(--accent);
+}
+.queue-share {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.queue-share > .queue-bar {
+  flex: 1;
+}
+.cols-queue {
+  --cols: 120px minmax(160px, 1.4fr) 90px 90px 150px 120px;
+}
+.cols-queue-stats {
+  --cols: minmax(140px, 1fr) 80px 110px minmax(160px, 1.2fr) 110px;
+}
+.cols-queue-sources {
+  --cols: minmax(120px, 1fr) 110px 100px 110px 110px;
+}
