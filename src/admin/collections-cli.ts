@@ -3,7 +3,7 @@ import { z } from 'zod';
 import { db } from '../db/client';
 import { recordAudit } from '../features/audit';
 
-import { COLLECTION_STATUSES, readCollection } from './collections';
+import { COLLECTION_STATUSES, fillsInOrder, readCollection } from './collections';
 
 /**
  * Вход агента пайплайна в учёт коллекций. Агент читает каналы под аккаунтом Гоблин Шефа
@@ -93,12 +93,15 @@ interface CollectionRow {
 
 /** Всё, что агенту нужно для прохода: коллекции, релизы логова и открытые задачи. */
 export async function readState(): Promise<unknown> {
-  const [collections, items, fills, releases] = await Promise.all([
+  const [collections, items, fills, skips, releases] = await Promise.all([
     db('collections').orderBy('id') as Promise<CollectionRow[]>,
     db('collection_items').select('collection_id', 'period', 'message_id') as Promise<
       Array<{ collection_id: number; period: string | null; message_id: number }>
     >,
     db('collection_fills').select('id', 'collection_id', 'period', 'status', 'source'),
+    db('collection_skips').select('collection_id', 'period') as Promise<
+      Array<{ collection_id: number; period: string }>
+    >,
     db('releases').select(
       'id',
       'period',
@@ -128,6 +131,8 @@ export async function readState(): Promise<unknown> {
         buildStatus: row.build_status,
         lastMessageId: own.reduce((max, item) => Math.max(max, item.message_id), 0),
         periods: [...new Set(own.map((item) => item.period).filter(Boolean))],
+        /** Месяцы с пометкой «релиза не было»: порядок докладки их не ждёт. */
+        skips: skips.filter((skip) => skip.collection_id === row.id).map((skip) => skip.period),
       };
     }),
     fills,
@@ -210,19 +215,23 @@ export async function syncCollections(
       });
   }
 
-  let fills = 0;
+  // Новый месяц тянет за собой месяцы логова перед ним: в коллекцию они идут только подряд.
+  const asked = new Map<number, string[]>();
   for (const fill of input.fills) {
-    const inserted = await db('collection_fills')
-      .insert({
-        collection_id: fill.collectionId,
-        period: fill.period,
-        status: 'queued',
-        source: 'auto',
-      })
-      .onConflict(['collection_id', 'period'])
-      .ignore()
-      .returning('id');
-    fills += inserted.length;
+    asked.set(fill.collectionId, [...(asked.get(fill.collectionId) ?? []), fill.period]);
+  }
+  let fills = 0;
+  for (const [collectionId, periods] of asked) {
+    const card = await readCollection(collectionId);
+    if (!card) continue;
+    for (const period of fillsInOrder({ card, periods })) {
+      const inserted = await db('collection_fills')
+        .insert({ collection_id: collectionId, period, status: 'queued', source: 'auto' })
+        .onConflict(['collection_id', 'period'])
+        .ignore()
+        .returning('id');
+      fills += inserted.length;
+    }
   }
   return { added, updated, items: rows.length, fills };
 }

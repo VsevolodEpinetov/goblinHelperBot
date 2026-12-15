@@ -596,7 +596,7 @@ async function runAction(button) {
   }
   if (action === 'collection-fill-all') {
     const item = openItem('collections');
-    const periods = item.months.filter((month) => month.lair && !month.packs.length && (!month.fill || month.fill.status === 'failed')).map((month) => month.period);
+    const periods = item.months.filter((month) => month.lair && !month.late && !month.packs.length && (!month.fill || month.fill.status === 'failed')).map((month) => month.period);
     return mutate(button, '/api/collection/fill', { id: item.id, periods, on: true }, `В очереди на копирование: ${periods.length}`);
   }
 
@@ -804,6 +804,12 @@ document.addEventListener('click', async (event) => {
     const on = collectionFill.getAttribute('aria-pressed') !== 'true';
     const period = collectionFill.dataset.collectionFill;
     return mutate(collectionFill, '/api/collection/fill', { id: Number(params().get('id')), periods: [period], on }, on ? `В очереди: ${periodLabel(period)}` : 'Снято с очереди');
+  }
+  const collectionSkip = target.closest('[data-collection-skip]');
+  if (collectionSkip) {
+    const on = collectionSkip.getAttribute('aria-pressed') !== 'true';
+    const period = collectionSkip.dataset.collectionSkip;
+    return mutate(collectionSkip, '/api/collection/skip', { id: Number(params().get('id')), period, on }, on ? `Отмечено: в месяце «${periodLabel(period)}» релиза не было` : 'Пометка снята');
   }
   const subButton = target.closest('[data-sub]');
   if (subButton) return navigate({ sub: subButton.dataset.sub }, { replace: true });

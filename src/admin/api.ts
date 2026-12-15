@@ -31,6 +31,7 @@ import {
   saveCollection,
   setGuest,
   setFills,
+  setSkip,
   collectionsOfPayments,
   collectionsOfPerson,
   type CollectionItem,
@@ -542,6 +543,14 @@ export function buildRoutes(): Record<string, Handler> {
         ctx.body,
       );
       return { body: await setFills({ actorId: viewer.userId, ...body }) };
+    }),
+
+    'POST /api/collection/skip': archive(async (ctx, viewer) => {
+      const body = parse(
+        z.object({ id: z.number().int().positive(), period: PERIOD, on: z.boolean() }),
+        ctx.body,
+      );
+      return { body: await setSkip({ actorId: viewer.userId, ...body }) };
     }),
 
     'GET /api/journal': archive(async (ctx, viewer) => {

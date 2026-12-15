@@ -839,6 +839,8 @@ export function journalAction(entry) {
     'collection.fill_cancel': 'Снял месяцы с очереди',
     'collection.filled': 'Доложил месяц в коллекцию',
     'collection.fill_failed': 'Не смог доложить месяц',
+    'collection.skip': 'Отметил: релиза не было',
+    'collection.skip_cancel': 'Снял пометку «релиза не было»',
     'access.login': 'Вошёл в админку',
   };
   return labels[entry.action] ?? entry.action;

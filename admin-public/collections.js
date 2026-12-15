@@ -141,14 +141,18 @@ function fillCell({ collection, month }) {
   if (month.packs.length) {
     return fill?.status === 'done' && FILL_SOURCE[fill.source] ? html`<span class="t3">${FILL_SOURCE[fill.source]}</span>` : '';
   }
-  if (!month.lair) return '';
+  if (!month.lair) {
+    return html`<button type="button" class="ops-chip" data-collection-skip="${month.period}" aria-pressed="${String(month.skipped)}">Релиза не было</button>`;
+  }
+  if (month.late) return html`<span class="t3" title="В коллекции уже лежат месяцы позже этого">по порядку не доложить</span>`;
   if (fill && (fill.status === 'copying' || fill.status === 'done')) {
     const status = FILL_STATUS[fill.status];
     return html`<span class="${classes('ops-status', status.tone)}">${icon(status.icon)}${status.label}</span>`;
   }
   if (!collection.canPost) return '';
   return html`<button type="button" class="ops-chip" data-collection-fill="${month.period}" aria-pressed="${String(fill?.status === 'queued')}">Доложить</button>
-    ${fill?.status === 'failed' ? html`<span class="ops-status danger">${icon('circle-alert')}${fill.note ?? 'не вышло'}</span>` : ''}`;
+    ${fill?.status === 'failed' ? html`<span class="ops-status danger">${icon('circle-alert')}${fill.note ?? 'не вышло'}</span>` : ''}
+    ${fill?.status === 'queued' && month.waitsFor.length ? html`<span class="ops-hint">ждёт: ${month.waitsFor.map((period) => periodLabel(period)).join(', ')}</span>` : ''}`;
 }
 
 const GUEST_SOURCE = { stars: 'купил за звёзды', sbp: 'перевёл по СБП', council: 'впустил совет' };
@@ -174,7 +178,7 @@ function guestsBlock(collection) {
 function monthsBlock(collection) {
   if (!collection.months.length) return html`<div class="ops-empty">${icon('calendar')}Ни в канале, ни в логове релизов этой студии не найдено</div>`;
   const missing = collection.months.filter((month) => month.lair && !month.packs.length);
-  const free = missing.filter((month) => !month.fill || month.fill.status === 'failed');
+  const free = missing.filter((month) => !month.late && (!month.fill || month.fill.status === 'failed'));
   return html`<div class="ops-row">
       <h3 class="section-title grow">Месяцы${missing.length ? html` · не хватает ${missing.length}` : ''}</h3>
       ${collection.hasChannel && collection.canPost && free.length
@@ -184,6 +188,7 @@ function monthsBlock(collection) {
     ${collection.hasChannel && !collection.canPost && missing.length
       ? html`<div class="ops-hint danger">Гоблин Шеф не может писать в этот канал, поэтому доложить нечем: владельцу канала нужно сделать его админом.</div>`
       : ''}
+    <div class="ops-hint">Месяцы идут в коллекцию только подряд. Если студия в каком-то месяце ничего не выпускала, отметь «Релиза не было», иначе следующие месяцы будут его ждать.</div>
     <div class="ops-table cols-collection-months">
       <div class="ops-tr ops-thead"><span>Месяц</span><span>В коллекции</span><span>В логове</span><span></span></div>
       ${[...collection.months].reverse().map((month) => {

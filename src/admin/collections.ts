@@ -3,6 +3,7 @@ import { recordAudit } from '../features/audit';
 import { grantCollectionAccess } from '../features/collections/access';
 import { groupMessageUrl } from '../web/data';
 
+import { orderOf, periodRange } from './collection-order';
 import { HttpError } from './http';
 import { readRoster, type RosterCard } from './rosters';
 
@@ -64,6 +65,12 @@ export interface CollectionMonth {
   /** Релиз этого месяца в логове. Пусто — в логове его нет. */
   lair: { releaseId: number; studio: string; tier: string; cover: string | null } | null;
   fill: { status: FillStatus; source: FillSource; note: string | null } | null;
+  /** Совет или архивариус пометил: в этом месяце студия ничего не выпускала. */
+  skipped: boolean;
+  /** Раньше последнего лежащего месяца: по порядку его в канал уже не поставить. */
+  late: boolean;
+  /** Какие месяцы надо закрыть раньше этого: доложить или пометить «релиза не было». */
+  waitsFor: string[];
 }
 
 export interface CollectionCard extends CollectionItem {
@@ -239,23 +246,32 @@ export async function listCollections(): Promise<CollectionItem[]> {
 export async function readCollection(id: number): Promise<CollectionCard | null> {
   const row: CollectionRow | undefined = await db('collections').where('id', id).first();
   if (!row) return null;
-  const [items, fills, byName]: [ItemRow[], FillRow[], Map<string, LairReleaseRow[]>] =
-    await Promise.all([
-      db('collection_items').where('collection_id', id).orderBy('message_id'),
-      db('collection_fills').where('collection_id', id),
-      lairReleases([row]),
-    ]);
+  const [items, fills, byName, skips]: [
+    ItemRow[],
+    FillRow[],
+    Map<string, LairReleaseRow[]>,
+    string[],
+  ] = await Promise.all([
+    db('collection_items').where('collection_id', id).orderBy('message_id'),
+    db('collection_fills').where('collection_id', id),
+    lairReleases([row]),
+    db('collection_skips').where('collection_id', id).pluck('period'),
+  ]);
   const lair = lairByPeriod(row, byName);
   const fillOf = new Map(fills.map((fill) => [fill.period, fill]));
-  const periods = [
-    ...new Set([
-      ...lair.keys(),
-      ...items.map((item) => item.period).filter((p): p is string => Boolean(p)),
-    ]),
-  ].sort();
+  const held = new Set(items.map((item) => item.period).filter((p): p is string => Boolean(p)));
+  const skipped = new Set(skips);
+  const known = [...new Set([...lair.keys(), ...held, ...skipped])].sort();
+  // Весь календарный ряд: пропуск между месяцами виден строкой, а не отсутствием строки.
+  const [firstKnown, lastKnown] = [known[0], known[known.length - 1]];
+  const periods = firstKnown && lastKnown ? periodRange({ from: firstKnown, to: lastKnown }) : [];
+  const firstLair = [...lair.keys()].sort()[0] ?? null;
   const months: CollectionMonth[] = periods.map((period) => {
     const release = lair.get(period);
     const fill = fillOf.get(period);
+    const order = held.has(period)
+      ? { late: false, waitsFor: [] }
+      : orderOf({ period, held, skipped, firstLair });
     return {
       period,
       // Пост без названия пака всё равно значит, что месяц в коллекции лежит.
@@ -271,6 +287,9 @@ export async function readCollection(id: number): Promise<CollectionCard | null>
           }
         : null,
       fill: fill ? { status: fill.status, source: fill.source, note: fill.note } : null,
+      skipped: skipped.has(period),
+      late: order.late,
+      waitsFor: order.waitsFor,
     };
   });
   return {
@@ -530,6 +549,65 @@ export async function requestBuild(input: {
   return (await readCollection(row.id)) as CollectionCard;
 }
 
+/**
+ * Какие месяцы встанут в очередь по просьбе доложить `periods`: сами они и месяцы логова
+ * перед ними, которых в коллекции ещё нет. Раньше последнего лежащего ничего не берём.
+ */
+export function fillsInOrder(input: { card: CollectionCard; periods: string[] }): string[] {
+  const open = input.card.months.filter(
+    (month) => month.lair && month.packs.length === 0 && !month.late,
+  );
+  const asked = open.filter((month) => input.periods.includes(month.period));
+  const last = asked
+    .map((month) => month.period)
+    .sort()
+    .at(-1);
+  if (!last) return [];
+  const ahead = new Set(asked.flatMap((month) => month.waitsFor));
+  return open
+    .filter((month) => month.period <= last)
+    .filter((month) => input.periods.includes(month.period) || ahead.has(month.period))
+    .map((month) => month.period);
+}
+
+/** Пометить месяц «релиза не было» или снять пометку. */
+export async function setSkip(input: {
+  actorId: number;
+  id: number;
+  period: string;
+  on: boolean;
+}): Promise<CollectionCard> {
+  const row = await mustRead(input.id);
+  if (input.on) {
+    const card = (await readCollection(row.id)) as CollectionCard;
+    const month = card.months.find((entry) => entry.period === input.period);
+    if (month?.packs.length) {
+      throw new HttpError(409, 'month_held', 'Этот месяц уже лежит в коллекции');
+    }
+    if (month?.lair) {
+      throw new HttpError(
+        409,
+        'month_in_lair',
+        'Релиз этого месяца есть в логове: его можно доложить',
+      );
+    }
+    await db('collection_skips')
+      .insert({ collection_id: row.id, period: input.period, created_by: input.actorId })
+      .onConflict(['collection_id', 'period'])
+      .ignore();
+  } else {
+    await db('collection_skips').where({ collection_id: row.id, period: input.period }).delete();
+  }
+  await recordAudit({
+    actorId: input.actorId,
+    kind: 'collections',
+    action: input.on ? 'collection.skip' : 'collection.skip_cancel',
+    target: { type: 'collection', id: row.id },
+    detail: { studio: row.studio, period: input.period },
+  });
+  return (await readCollection(row.id)) as CollectionCard;
+}
+
 /** Поставить месяцы в очередь на копирование в коллекцию или снять их оттуда. */
 export async function setFills(input: {
   actorId: number;
@@ -539,18 +617,23 @@ export async function setFills(input: {
 }): Promise<CollectionCard> {
   const row = await mustRead(input.id);
   const card = (await readCollection(row.id)) as CollectionCard;
+  let recorded = input.periods;
   if (input.on) {
     if (!row.chat_id) throw new HttpError(409, 'no_channel', 'У коллекции ещё нет канала');
     if (!row.can_post) {
       throw new HttpError(409, 'no_rights', 'Гоблин Шеф не может писать в этот канал');
     }
-    const missing = new Set(
-      card.months
-        .filter((month) => month.lair && month.packs.length === 0)
-        .map((month) => month.period),
-    );
-    const wanted = input.periods.filter((period) => missing.has(period));
-    if (wanted.length === 0) return card;
+    const wanted = fillsInOrder({ card, periods: input.periods });
+    if (wanted.length === 0) {
+      const late = card.months.some((month) => month.late && input.periods.includes(month.period));
+      if (!late) return card;
+      throw new HttpError(
+        409,
+        'out_of_order',
+        'В коллекции уже лежат месяцы позже этого: по порядку его не доложить',
+      );
+    }
+    recorded = wanted;
     await db('collection_fills')
       .insert(
         wanted.map((period) => ({
@@ -581,7 +664,7 @@ export async function setFills(input: {
     kind: 'collections',
     action: input.on ? 'collection.fill' : 'collection.fill_cancel',
     target: { type: 'collection', id: row.id },
-    detail: { studio: row.studio, periods: input.periods },
+    detail: { studio: row.studio, periods: recorded },
   });
   return (await readCollection(row.id)) as CollectionCard;
 }

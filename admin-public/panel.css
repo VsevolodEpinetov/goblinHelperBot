@@ -646,7 +646,7 @@ label.ops-btn {
   --cols: 56px minmax(180px, 1.4fr) 130px minmax(90px, 0.6fr) 80px minmax(150px, 0.9fr) 120px;
 }
 .cols-collection-months {
-  --cols: 112px minmax(0, 1fr) 96px 104px;
+  --cols: 112px minmax(0, 1fr) 96px 150px;
 }
 .cols-collection-months .ops-tr {
   align-items: start;

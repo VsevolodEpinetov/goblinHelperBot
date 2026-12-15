@@ -80,6 +80,7 @@ const ARCHIVE_ROUTES = new Set([
   'POST /api/collection/save',
   'POST /api/collection/build',
   'POST /api/collection/fill',
+  'POST /api/collection/skip',
   'GET /api/journal',
 ]);
 const SESSION_ROUTES = new Set(['POST /api/session', 'POST /api/logout']);
