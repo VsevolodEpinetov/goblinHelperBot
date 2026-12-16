@@ -177,4 +177,19 @@ describe('очередь агента', () => {
     expect(queue.items.find((item) => item.studio === 'Alpha')?.etaSeconds).toBeNull();
     expect(queue.totalEtaSeconds).toBeNull();
   });
+
+  it('shows a fresh sharing mark before the agent plans it, without duplicating planned ones', () => {
+    const queue = buildQueue({
+      events: [plan],
+      now: at(1),
+      marks: [
+        { period: '2026_12', studio: 'Delta', source: 'mpe' },
+        { period: '2026_12', studio: 'Alpha', source: null },
+      ],
+    });
+    const delta = queue.items.filter((item) => item.studio === 'Delta');
+    expect(delta).toHaveLength(1);
+    expect(delta[0]).toMatchObject({ stage: 'queued', source: 'mpe', etaSeconds: null });
+    expect(queue.items.filter((item) => item.studio === 'Alpha')).toHaveLength(1);
+  });
 });

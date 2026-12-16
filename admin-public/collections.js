@@ -197,6 +197,33 @@ function guestsBlock(collection) {
       : html`<div class="ops-hint">Пока никого. Те, кто уже состоит в канале, входят и без записи здесь.</div>`}`;
 }
 
+/** Месяц из `<input type="month">` (2026-11) в вид учёта (2026_11) и обратно. */
+const fromMonthInput = (value) => (value ? value.replace('-', '_') : null);
+
+/** Перерывы студии: «закрыта с … по …» или «по сей день» вместо «релиза не было» помесячно. */
+function closuresBlock(collection) {
+  const range = (closure) => (closure.to
+    ? `${capital(periodLabel(closure.from))} — ${periodLabel(closure.to)}`
+    : `С ${periodLabel(closure.from)} по сей день`);
+  return html`<h3 class="section-title">Перерывы студии</h3>
+    ${collection.closures.length
+      ? html`<div class="stack">${collection.closures.map((closure) => html`<div class="ops-line">
+          <span class="grow">${range(closure)}</span>
+          <button type="button" class="ops-btn ghost icon" data-closure-remove="${closure.id}" title="Убрать перерыв" aria-label="Убрать перерыв: ${range(closure)}">${icon('x')}</button>
+        </div>`)}</div>`
+      : ''}
+    <div class="closure-form">
+      <div class="ops-field"><label class="ops-label" for="closure-from">Закрыта с</label>
+        <label class="ops-input"><input id="closure-from" type="month" /></label></div>
+      <div class="ops-field"><label class="ops-label" for="closure-to">по</label>
+        <label class="ops-input"><input id="closure-to" type="month" /></label></div>
+      <button type="button" class="ops-btn" data-action="closure-add">${icon('plus')}Добавить перерыв</button>
+    </div>
+    <div class="ops-hint">Пустое «по» — студия закрыта по сей день. Месяцы перерыва докладка не ждёт, как и отмеченные «Релиза не было».</div>`;
+}
+
+export { fromMonthInput };
+
 function monthsBlock(collection) {
   if (!collection.months.length) return html`<div class="ops-empty">${icon('calendar')}Ни в канале, ни в логове релизов этой студии не найдено</div>`;
   const missing = collection.months.filter((month) => month.lair && !month.packs.length);
@@ -221,9 +248,9 @@ function monthsBlock(collection) {
             ? month.packs.map((pack) => html`<div class="ops-ellipsis" title="${pack}">${pack}</div>`)
             : html`<span class="${classes(gap ? 'ops-status warn' : 't3')}">${gap ? icon('circle-alert') : ''}нет</span>`}</div>
           <span>${month.lair
-            ? html`<a href="?tab=releases&id=${month.lair.releaseId}" data-tab-link>${month.lair.tier === 'plus' ? 'в расширенном' : 'есть'}</a>`
+            ? html`<a href="?tab=releases&id=${month.lair.releaseId}" data-tab-link title="Открыть релиз: подпись и обложка меняются там, в посте коллекции тоже">${month.lair.tier === 'plus' ? 'в расширенном' : 'есть'} · править</a>`
             : month.inSources && !month.packs.length
-              ? html`<span class="t3" title="Студия выпустила релиз, но в месяц логова его ещё не залили: отметь в «Шеринге»">в источниках</span>`
+              ? html`<span class="t3" title="Студия выпустила релиз, но в логово его ещё не залили: отметь в «Шеринге» — в месяц или сразу в коллекцию">в источниках</span>`
               : html`<span class="t3">нет</span>`}</span>
           <div class="share-marks">${fillCell({ collection, month })}</div>
         </div>`;
@@ -292,6 +319,7 @@ export function collectionDrawer(collection, { council }) {
       ${council && collection.hasChannel ? guestsBlock(collection) : ''}
       ${council && collection.hasChannel ? html`<h3 class="section-title">${rosterTitle(collection.roster)}</h3>${rosterPeople(collection.roster)}` : ''}
       ${buildBlock(collection)}
+      ${closuresBlock(collection)}
       ${monthsBlock(collection)}
     </div>`;
 }

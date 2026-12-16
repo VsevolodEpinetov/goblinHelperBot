@@ -3,6 +3,7 @@ import { recordAudit } from '../features/audit';
 import { grantCollectionAccess } from '../features/collections/access';
 import { groupMessageUrl } from '../web/data';
 
+import { readClosures, readSkipRows, type Closure } from './collection-closures';
 import { completenessOf, type Completeness } from './collection-completeness';
 import { orderOf, periodRange } from './collection-order';
 import { HttpError } from './http';
@@ -26,6 +27,8 @@ export type FillSource = 'manual' | 'auto' | 'build';
 export interface CollectionItem {
   id: number;
   studio: string;
+  /** Все имена студии: по ним шеринг узнаёт, есть ли у студии коллекция. */
+  names: string[];
   title: string | null;
   status: CollectionStatus;
   archivist: string | null;
@@ -92,6 +95,8 @@ export interface CollectionCard extends CollectionItem {
   guests: CollectionGuest[];
   /** Кто сейчас в канале коллекции; пусто, пока агент его не прочитал. */
   roster: RosterCard | null;
+  /** Перерывы студии: месяцы внутри считаются «релиза не было». */
+  closures: Closure[];
 }
 
 interface CollectionRow {
@@ -203,6 +208,7 @@ function summarize(input: {
   return {
     id: row.id,
     studio: row.studio,
+    names: namesOf(row),
     title: row.title,
     status: row.status,
     archivist: row.archivist,
@@ -246,9 +252,7 @@ export async function listCollections(): Promise<CollectionItem[]> {
     db('collection_items').select('collection_id', 'period', 'pack', 'message_id', 'cover'),
     db('collection_fills').select('id', 'collection_id', 'period', 'status', 'source', 'note'),
     lairReleases(rows),
-    db('collection_skips').select('collection_id', 'period') as Promise<
-      Array<{ collection_id: number; period: string }>
-    >,
+    readSkipRows(),
   ]);
   const itemsOf = groupBy<ItemRow>(items);
   const fillsOf = groupBy<FillRow>(fills);
@@ -276,7 +280,7 @@ export async function readCollection(id: number): Promise<CollectionCard | null>
     db('collection_items').where('collection_id', id).orderBy('message_id'),
     db('collection_fills').where('collection_id', id),
     lairReleases([row]),
-    db('collection_skips').where('collection_id', id).pluck('period'),
+    readSkipRows(id).then((rows) => rows.map((row) => row.period)),
   ]);
   const lair = lairByPeriod(row, byName);
   const fillOf = new Map(fills.map((fill) => [fill.period, fill]));
@@ -326,6 +330,7 @@ export async function readCollection(id: number): Promise<CollectionCard | null>
     months,
     guests: await readGuests(id),
     roster: row.chat_id ? await readRoster(row.chat_id) : null,
+    closures: await readClosures(id),
   };
 }
 
@@ -688,6 +693,54 @@ export async function setFills(input: {
     action: input.on ? 'collection.fill' : 'collection.fill_cancel',
     target: { type: 'collection', id: row.id },
     detail: { studio: row.studio, periods: recorded },
+  });
+  return (await readCollection(row.id)) as CollectionCard;
+}
+
+/** Перерыв студии: «закрыта с … по …» или «по сей день». */
+export async function addClosure(input: {
+  actorId: number;
+  id: number;
+  from: string;
+  to: string | null;
+}): Promise<CollectionCard> {
+  const row = await mustRead(input.id);
+  if (input.to && input.to < input.from) {
+    throw new HttpError(400, 'bad_range', 'Конец перерыва раньше начала');
+  }
+  await db('collection_closures').insert({
+    collection_id: row.id,
+    from_period: input.from,
+    to_period: input.to,
+    created_by: input.actorId,
+  });
+  await recordAudit({
+    actorId: input.actorId,
+    kind: 'collections',
+    action: 'collection.closure',
+    target: { type: 'collection', id: row.id },
+    detail: { studio: row.studio, from: input.from, to: input.to },
+  });
+  return (await readCollection(row.id)) as CollectionCard;
+}
+
+export async function removeClosure(input: {
+  actorId: number;
+  id: number;
+  closureId: number;
+}): Promise<CollectionCard> {
+  const row = await mustRead(input.id);
+  const closure = await db('collection_closures')
+    .where({ id: input.closureId, collection_id: row.id })
+    .first('from_period', 'to_period');
+  if (!closure) throw new HttpError(404, 'not_found', 'Перерыв не найден');
+  await db('collection_closures').where({ id: input.closureId }).delete();
+  await recordAudit({
+    actorId: input.actorId,
+    kind: 'collections',
+    action: 'collection.closure_cancel',
+    target: { type: 'collection', id: row.id },
+    detail: { studio: row.studio, from: closure.from_period, to: closure.to_period },
   });
   return (await readCollection(row.id)) as CollectionCard;
 }

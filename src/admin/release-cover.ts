@@ -12,6 +12,7 @@ import { recordAudit } from '../features/audit';
 
 import { releasePost, type ReleasePostColumns } from './data';
 import { HttpError } from './http';
+import { rewriteCaption } from './release-caption';
 
 /**
  * Замена обложки релиза, который уже ушёл в канал.
@@ -63,13 +64,89 @@ export interface CoverResult {
   post: PostOutcome;
   /** Почему пост остался прежним — человеческим языком, для плашки в админке. */
   reason: string | null;
+  /** Посты этого релиза в коллекциях студии: сколько поправлено и почему не вышло с остальными. */
+  collections: CollectionOutcome;
+}
+
+export interface CollectionOutcome {
+  replaced: number;
+  failed: Array<{ title: string; reason: string }>;
 }
 
 interface ReleaseRow extends ReleasePostColumns {
   id: number;
   period: string;
   studio: string;
+  pack: string | null;
   cover: string | null;
+}
+
+interface CollectionTarget {
+  itemId: number;
+  chatId: string;
+  messageId: number;
+  title: string;
+}
+
+/**
+ * Посты релиза в коллекциях студии. Коллекция узнаёт релиз по имени студии (и её
+ * прочим именам в логове) и месяцу; если за месяц там несколько паков — по паку.
+ */
+async function collectionTargets(release: ReleaseRow): Promise<CollectionTarget[]> {
+  const name = JSON.stringify([release.studio]);
+  const rows: Array<{
+    id: number;
+    message_id: number;
+    pack: string | null;
+    chat_id: string;
+    title: string | null;
+    studio: string;
+  }> = await db('collection_items as item')
+    .join('collections as collection', 'collection.id', 'item.collection_id')
+    .whereNotNull('collection.chat_id')
+    .where('item.period', release.period)
+    .where((query) =>
+      query
+        .where('collection.studio', release.studio)
+        .orWhereRaw('collection.aliases @> ?::jsonb', [name])
+        .orWhereRaw('collection.lair_names @> ?::jsonb', [name]),
+    )
+    .select(
+      'item.id',
+      'item.message_id',
+      'item.pack',
+      'collection.chat_id',
+      'collection.title',
+      'collection.studio',
+    );
+  const samePack = rows.filter((row) => release.pack && row.pack?.trim() === release.pack.trim());
+  const chosen = rows.length > 1 && samePack.length > 0 ? samePack : rows;
+  return chosen.map((row) => ({
+    itemId: Number(row.id),
+    chatId: row.chat_id,
+    messageId: Number(row.message_id),
+    title: row.title ?? row.studio,
+  }));
+}
+
+async function forEachCollectionPost(
+  release: ReleaseRow,
+  edit: (target: CollectionTarget) => Promise<void>,
+): Promise<CollectionOutcome> {
+  const outcome: CollectionOutcome = { replaced: 0, failed: [] };
+  for (const target of await collectionTargets(release)) {
+    try {
+      await edit(target);
+      outcome.replaced += 1;
+    } catch (err) {
+      logger.warn(
+        { err, releaseId: release.id, chatId: target.chatId },
+        'admin: пост коллекции не поправлен',
+      );
+      outcome.failed.push({ title: target.title, reason: refusalReason(err) });
+    }
+  }
+  return outcome;
 }
 
 async function findRelease(releaseId: number): Promise<ReleaseRow> {
@@ -79,6 +156,7 @@ async function findRelease(releaseId: number): Promise<ReleaseRow> {
       'id',
       'period',
       'studio',
+      'pack',
       'cover',
       'chat_id',
       'message_id',
@@ -159,34 +237,57 @@ function refusalReason(err: unknown): string {
   return `телеграм отказал (${text})`;
 }
 
+async function swapPhoto(input: {
+  chatId: string;
+  messageId: number;
+  image: Buffer;
+  filename: string;
+  actorId: number;
+}): Promise<void> {
+  const post = await readPostCaption({
+    chatId: input.chatId,
+    messageId: input.messageId,
+    actorId: input.actorId,
+  });
+  await bot.telegram.editMessageMedia(input.chatId, input.messageId, undefined, {
+    type: 'photo',
+    media: { source: input.image, filename: input.filename },
+    caption: post.caption,
+    caption_entities: post.entities,
+    has_spoiler: post.spoiler,
+  });
+}
+
 async function replacePostPhoto(input: {
   release: ReleaseRow;
   image: Buffer;
   filename: string;
   actorId: number;
-}): Promise<CoverResult> {
+}): Promise<Omit<CoverResult, 'collections'>> {
   const { release } = input;
   const target = releasePost(release);
   if (!target) return { post: 'none', reason: null };
-  const messageId = Number(target.messageId);
   try {
-    const post = await readPostCaption({
-      chatId: target.chatId,
-      messageId,
-      actorId: input.actorId,
-    });
-    await bot.telegram.editMessageMedia(target.chatId, messageId, undefined, {
-      type: 'photo',
-      media: { source: input.image, filename: input.filename },
-      caption: post.caption,
-      caption_entities: post.entities,
-      has_spoiler: post.spoiler,
-    });
+    await swapPhoto({ ...input, chatId: target.chatId, messageId: Number(target.messageId) });
     return { post: 'replaced', reason: null };
   } catch (err) {
     logger.warn({ err, releaseId: release.id }, 'admin: фото в посте релиза не заменено');
     return { post: 'failed', reason: refusalReason(err) };
   }
+}
+
+/** Та же обложка в постах коллекций: архивариус меняет её в месяце, а коллекция отставала. */
+async function replaceCollectionPhotos(input: {
+  release: ReleaseRow;
+  image: Buffer;
+  filename: string;
+  actorId: number;
+  cover: string;
+}): Promise<CollectionOutcome> {
+  return forEachCollectionPost(input.release, async (target) => {
+    await swapPhoto({ ...input, chatId: target.chatId, messageId: target.messageId });
+    await db('collection_items').where('id', target.itemId).update({ cover: input.cover });
+  });
 }
 
 async function applyCover(input: {
@@ -197,12 +298,21 @@ async function applyCover(input: {
   source: CoverSource;
 }): Promise<CoverResult> {
   const { release, cover } = input;
-  const result = await replacePostPhoto({
+  const filename = `cover.${cover.split('.')[1]}`;
+  const post = await replacePostPhoto({
     release,
     image: input.postImage,
-    filename: `cover.${cover.split('.')[1]}`,
+    filename,
     actorId: input.actorId,
   });
+  const collections = await replaceCollectionPhotos({
+    release,
+    image: input.postImage,
+    filename,
+    actorId: input.actorId,
+    cover,
+  });
+  const result: CoverResult = { ...post, collections };
   await db('releases')
     .where('id', release.id)
     .update({
@@ -223,6 +333,7 @@ async function applyCover(input: {
       cover,
       previous: release.cover,
       post: result.post,
+      collections: collections.replaced,
     },
   });
   return result;
@@ -253,12 +364,21 @@ export async function retryPostCover(input: {
   const release = await findRelease(input.releaseId);
   const media = release.cover ? await readReleaseMedia(release.cover) : null;
   if (!release.cover || !media) throw new HttpError(409, 'no_cover', 'У релиза нет обложки');
-  const result = await replacePostPhoto({
+  const filename = `cover.${release.cover.split('.')[1]}`;
+  const post = await replacePostPhoto({
     release,
     image: media.body,
-    filename: `cover.${release.cover.split('.')[1]}`,
+    filename,
     actorId: input.actorId,
   });
+  const collections = await replaceCollectionPhotos({
+    release,
+    image: media.body,
+    filename,
+    actorId: input.actorId,
+    cover: release.cover,
+  });
+  const result: CoverResult = { ...post, collections };
   await db('releases')
     .where('id', release.id)
     .update({ cover_post_stale: result.post === 'failed', updated_at: db.fn.now() });
@@ -270,4 +390,102 @@ export async function retryPostCover(input: {
     detail: { period: release.period, studio: release.studio, post: result.post },
   });
   return result;
+}
+
+export interface CaptionResult {
+  post: PostOutcome;
+  reason: string | null;
+  collections: CollectionOutcome;
+}
+
+async function rewritePostCaption(input: {
+  chatId: string;
+  messageId: number;
+  actorId: number;
+  before: { studio: string; pack: string | null };
+  after: { studio: string; pack: string | null };
+}): Promise<void> {
+  const post = await readPostCaption({
+    chatId: input.chatId,
+    messageId: input.messageId,
+    actorId: input.actorId,
+  });
+  const next = rewriteCaption({
+    text: post.caption ?? '',
+    oldStudio: input.before.studio,
+    newStudio: input.after.studio,
+    oldPack: input.before.pack,
+    newPack: input.after.pack,
+  });
+  await bot.telegram.editMessageCaption(input.chatId, input.messageId, undefined, next.text, {
+    caption_entities: next.entities,
+  });
+}
+
+/**
+ * Правка имени студии и названия пака: в Логове, в посте месяца и в постах коллекций.
+ * Имя студии — ключ релиза в месяце, поэтому второй релиз с тем же именем в том же
+ * месяце не допускаем.
+ */
+export async function renameRelease(input: {
+  actorId: number;
+  releaseId: number;
+  studio: string;
+  pack: string | null;
+}): Promise<CaptionResult> {
+  const release = await findRelease(input.releaseId);
+  const studio = input.studio.trim();
+  const pack = input.pack?.trim() || null;
+  if (!studio) throw new HttpError(400, 'bad_request', 'Имя студии не может быть пустым');
+  if (studio === release.studio && pack === release.pack) {
+    throw new HttpError(409, 'unchanged', 'Ничего не поменялось');
+  }
+  if (studio !== release.studio) {
+    const clash = await db('releases')
+      .where({ period: release.period, studio })
+      .whereNot('id', release.id)
+      .first('id');
+    if (clash) throw new HttpError(409, 'clash', `В этом месяце уже есть релиз «${studio}»`);
+  }
+  const before = { studio: release.studio, pack: release.pack };
+  const after = { studio, pack };
+  // Коллекции ищем по старому имени — до того, как запись релиза переименована.
+  const collections = await forEachCollectionPost(release, async (target) => {
+    await rewritePostCaption({
+      chatId: target.chatId,
+      messageId: target.messageId,
+      actorId: input.actorId,
+      before,
+      after,
+    });
+    await db('collection_items').where('id', target.itemId).update({ pack });
+  });
+  let post: PostOutcome = 'none';
+  let reason: string | null = null;
+  const target = releasePost(release);
+  if (target) {
+    try {
+      await rewritePostCaption({
+        chatId: target.chatId,
+        messageId: Number(target.messageId),
+        actorId: input.actorId,
+        before,
+        after,
+      });
+      post = 'replaced';
+    } catch (err) {
+      logger.warn({ err, releaseId: release.id }, 'admin: подпись поста релиза не поправлена');
+      post = 'failed';
+      reason = refusalReason(err);
+    }
+  }
+  await db('releases').where('id', release.id).update({ studio, pack, updated_at: db.fn.now() });
+  await recordAudit({
+    actorId: input.actorId,
+    kind: 'releases',
+    action: 'release.rename',
+    target: { type: 'release', id: release.id },
+    detail: { period: release.period, before, after, post, collections: collections.replaced },
+  });
+  return { post, reason, collections };
 }

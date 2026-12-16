@@ -758,3 +758,20 @@ label.ops-btn {
 .cols-queue-sources {
   --cols: minmax(120px, 1fr) 110px 100px 110px 110px;
 }
+
+/* Подпись релиза и перерыв студии: два поля в строку, кнопка под ними — в дравере на три места не хватает ширины. */
+.release-caption,
+.closure-form {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 10px;
+  align-items: end;
+}
+.release-caption > .ops-btn,
+.closure-form > .ops-btn {
+  grid-column: 1 / -1;
+  justify-self: start;
+}
+.share-canvas.no-lines .share-lines {
+  display: none;
+}

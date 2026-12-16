@@ -136,7 +136,18 @@ function stepsOf(events: readonly AgentEvent[]): Map<string, StepRun[]> {
   return byItem;
 }
 
-export function buildQueue(input: { events: readonly AgentEvent[]; now: string }): AgentQueue {
+/** Пометка «доложить», которую агент ещё не взял: в его событиях её пока нет. */
+export interface WaitingMark {
+  period: string;
+  studio: string;
+  source: string | null;
+}
+
+export function buildQueue(input: {
+  events: readonly AgentEvent[];
+  now: string;
+  marks?: readonly WaitingMark[];
+}): AgentQueue {
   const events = [...input.events].sort((left, right) => left.at.localeCompare(right.at));
   const now = input.now;
   const stepsByItem = stepsOf(events);
@@ -288,6 +299,22 @@ export function buildQueue(input: { events: readonly AgentEvent[]; now: string }
     });
   }
 
+  // Пометку из шеринга видно в очереди сразу, а не после того, как агент составит план.
+  for (const mark of input.marks ?? []) {
+    if (keys.has(`${mark.period}|${mark.studio}`)) continue;
+    items.push({
+      period: mark.period,
+      studio: mark.studio,
+      source: mark.source,
+      bytes: 0,
+      stage: 'queued',
+      note: 'помечен в шеринге, агент возьмёт в ближайший прогон',
+      since: null,
+      done: null,
+      etaSeconds: null,
+    });
+  }
+
   const lastSeen = events.at(-1)?.at ?? null;
   const active = items.filter((item) =>
     ['download', 'unpack', 'assemble', 'upload'].includes(item.stage),
@@ -357,9 +384,13 @@ interface EventRow {
 
 export async function readAgentQueue(): Promise<AgentQueue> {
   const from = new Date(Date.now() - STATS_DAYS * 86400_000);
-  const rows: EventRow[] = await db('agent_events').where('at', '>=', from).orderBy('at');
+  const [rows, marks]: [EventRow[], WaitingMark[]] = await Promise.all([
+    db('agent_events').where('at', '>=', from).orderBy('at'),
+    db('sharing_marks').where('status', 'queued').select('period', 'studio', 'source'),
+  ]);
   return buildQueue({
     now: new Date().toISOString(),
+    marks,
     events: rows.map((row) => ({
       ...row,
       at: new Date(row.at).toISOString(),

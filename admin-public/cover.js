@@ -5,6 +5,30 @@
 
 const POST_MAX_SIDE = 2560;
 const JPEG_QUALITY = 0.92;
+// nginx перед админкой принимает тело до 1 МБ: обложка Cast n Play в 3.8 МБ падала с 413.
+// Телеграм всё равно пережимает фото поста, так что запас по качеству тут не нужен.
+const UPLOAD_MAX_BYTES = 950 * 1024;
+const QUALITY_STEPS = [JPEG_QUALITY, 0.86, 0.8, 0.72];
+const SHRINK_STEP = 0.8;
+
+const encode = (canvas, quality) => new Promise((resolve, reject) =>
+  canvas.toBlob((blob) => (blob ? resolve(blob) : reject(new Error('encode'))), 'image/jpeg', quality));
+
+/** Сначала снижаем качество, потом размер — пока JPEG не пролезет в лимит загрузки. */
+async function encodeUnderLimit(canvas) {
+  let current = canvas;
+  for (;;) {
+    for (const quality of QUALITY_STEPS) {
+      const blob = await encode(current, quality);
+      if (blob.size <= UPLOAD_MAX_BYTES) return blob;
+    }
+    const smaller = document.createElement('canvas');
+    smaller.width = Math.max(1, Math.round(current.width * SHRINK_STEP));
+    smaller.height = Math.max(1, Math.round(current.height * SHRINK_STEP));
+    smaller.getContext('2d').drawImage(current, 0, 0, smaller.width, smaller.height);
+    current = smaller;
+  }
+}
 
 export async function toJpeg(source) {
   const bitmap = await createImageBitmap(source);
@@ -18,9 +42,7 @@ export async function toJpeg(source) {
   context.fillRect(0, 0, canvas.width, canvas.height);
   context.drawImage(bitmap, 0, 0, canvas.width, canvas.height);
   bitmap.close();
-  return new Promise((resolve, reject) =>
-    canvas.toBlob((blob) => (blob ? resolve(blob) : reject(new Error('encode'))), 'image/jpeg', JPEG_QUALITY),
-  );
+  return encodeUnderLimit(canvas);
 }
 
 export const mediaSrc = (name) => `/api/release/media?name=${name}`;
@@ -79,7 +101,16 @@ async function loadMedia(name) {
  * оставили бы половину обложки пустой. Неполный ряд — по центру.
  */
 export async function buildCover(names) {
-  const blobs = await Promise.all(names.map(loadMedia));
+  return collageOf(await Promise.all(names.map(loadMedia)));
+}
+
+/** Несколько своих файлов — коллаж в порядке имён: порядок выбора в окне файлов браузер не сообщает. */
+export function coverFromFiles(files) {
+  const sorted = [...files].sort((left, right) => left.name.localeCompare(right.name, undefined, { numeric: true }));
+  return collageOf(sorted);
+}
+
+async function collageOf(blobs) {
   if (blobs.length === 1) return toJpeg(blobs[0]);
   const bitmaps = await Promise.all(blobs.map((blob) => createImageBitmap(blob)));
   const ratios = bitmaps.map((bitmap) => bitmap.width / bitmap.height).sort((left, right) => left - right);
@@ -111,7 +142,5 @@ export async function buildCover(names) {
     context.drawImage(bitmap, left + (cellWidth - width) / 2, top + (cellHeight - height) / 2, width, height);
     bitmap.close();
   });
-  return new Promise((resolve, reject) =>
-    canvas.toBlob((blob) => (blob ? resolve(blob) : reject(new Error('encode'))), 'image/jpeg', JPEG_QUALITY),
-  );
+  return encodeUnderLimit(canvas);
 }

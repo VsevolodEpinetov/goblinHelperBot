@@ -34,6 +34,8 @@ import {
   setGuest,
   setFills,
   setSkip,
+  addClosure,
+  removeClosure,
   collectionsOfPayments,
   collectionsOfPerson,
   type CollectionItem,
@@ -64,10 +66,21 @@ import {
   type JsonReply,
   type RequestContext,
 } from './http';
-import { readReleaseMedia, replaceCoverWithUpload, retryPostCover } from './release-cover';
+import {
+  readReleaseMedia,
+  renameRelease,
+  replaceCoverWithUpload,
+  retryPostCover,
+} from './release-cover';
 import { chatsOfPerson, listRosters, readRoster } from './rosters';
 import { readSharingSnapshot } from './sharing';
-import { listSharingMarks, setSharingMark } from './sharing-marks';
+import {
+  listSharingMarks,
+  MARK_SOURCES,
+  MARK_TIERS,
+  setMarkSource,
+  setSharingMark,
+} from './sharing-marks';
 import { chatTitles } from './titles';
 
 interface Viewer {
@@ -499,6 +512,25 @@ export function buildRoutes(): Record<string, Handler> {
       };
     }),
 
+    'POST /api/release/rename': archive(async (ctx, viewer) => {
+      const body = parse(
+        z.object({
+          id: z.number().int().positive(),
+          studio: z.string().trim().min(1).max(120),
+          pack: z.string().trim().max(200).nullable(),
+        }),
+        ctx.body,
+      );
+      return {
+        body: await renameRelease({
+          actorId: viewer.userId,
+          releaseId: body.id,
+          studio: body.studio,
+          pack: body.pack,
+        }),
+      };
+    }),
+
     'POST /api/release/cover/post': archive(async (ctx, viewer) => {
       const body = parse(z.object({ id: z.number().int().positive() }), ctx.body);
       return { body: await retryPostCover({ actorId: viewer.userId, releaseId: body.id }) };
@@ -521,12 +553,24 @@ export function buildRoutes(): Record<string, Handler> {
         z.object({
           studio: z.string().trim().min(1).max(200),
           period: z.string().regex(/^\d{4}_(0[1-9]|1[0-2])$/),
-          tier: z.enum(['regular', 'plus']),
+          tier: z.enum(MARK_TIERS),
           on: z.boolean(),
         }),
         ctx.body,
       );
       return { body: { items: await setSharingMark({ actorId: viewer.userId, ...body }) } };
+    }),
+
+    'POST /api/sharing/mark/source': archive(async (ctx, viewer) => {
+      const body = parse(
+        z.object({
+          studio: z.string().trim().min(1).max(200),
+          period: PERIOD,
+          source: z.enum(MARK_SOURCES).nullable(),
+        }),
+        ctx.body,
+      );
+      return { body: { items: await setMarkSource({ actorId: viewer.userId, ...body }) } };
     }),
 
     'GET /api/collections': archive(async (_ctx, viewer) => {
@@ -598,6 +642,26 @@ export function buildRoutes(): Record<string, Handler> {
         ctx.body,
       );
       return { body: await setSkip({ actorId: viewer.userId, ...body }) };
+    }),
+
+    'POST /api/collection/closure': archive(async (ctx, viewer) => {
+      const body = parse(
+        z.union([
+          z.object({ id: z.number().int().positive(), from: PERIOD, to: PERIOD.nullable() }),
+          z.object({ id: z.number().int().positive(), remove: z.number().int().positive() }),
+        ]),
+        ctx.body,
+      );
+      if ('remove' in body) {
+        return {
+          body: await removeClosure({
+            actorId: viewer.userId,
+            id: body.id,
+            closureId: body.remove,
+          }),
+        };
+      }
+      return { body: await addClosure({ actorId: viewer.userId, ...body }) };
     }),
 
     'GET /api/journal': archive(async (ctx, viewer) => {

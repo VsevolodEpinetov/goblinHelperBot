@@ -1,9 +1,9 @@
 import { classes, confirmDialog, html, icon, patch, searchSelect, themeSwitch, whileBusy } from './ops.js';
 import { ApiError, get, post } from './api.js';
 import { GRANTABLE_ROLES, ROLE_LABELS, ROLE_RANK, TROPHY_TITLES, capital, grantChoices, params, periodLabel, rub, tierLabel } from './format.js';
-import { COLLAGE_LIMIT, buildCover, toJpeg } from './cover.js';
-import { SHARING_SHELL, applyMarks, loadSharing, mountSharing, sharing, snapshotStatus, studioDrawer, toggledSources } from './sharing.js';
-import { collectionDrawer, collectionsTable, collectionsView } from './collections.js';
+import { COLLAGE_LIMIT, buildCover, coverFromFiles } from './cover.js';
+import { SHARING_SHELL, applyMarks, loadSharing, mountSharing, sharing, snapshotStatus, studioDrawer, toggledPeriodFilter, toggledSources } from './sharing.js';
+import { collectionDrawer, collectionsTable, collectionsView, fromMonthInput } from './collections.js';
 import { queueView } from './queue.js';
 import { RECHECK_HINT, recheckControl } from './recheck.js';
 import { chatDrawer } from './rosters.js';
@@ -588,12 +588,31 @@ async function toggleShareMark(button) {
   const on = button.getAttribute('aria-pressed') !== 'true';
   const tier = button.dataset.shareMark;
   const period = button.dataset.sharePeriod;
-  const where = tier === 'plus' ? 'в расширенный' : 'в обычный';
+  const where = { plus: 'в расширенный', collection: 'в коллекцию студии' }[tier] ?? 'в обычный';
   await whileBusy(button, async () => {
     try {
       const reply = await post('/api/sharing/mark', { studio: params().get('id'), period, tier, on });
       applyMarks(reply.items);
+      // Пометка сразу видна в очереди агента — старый снимок очереди выбрасываем.
+      forget();
       toast(on ? `Помечено: доложить ${where}, ${periodLabel(period)}` : 'Пометка снята');
+    } catch (error) {
+      if (error.status === 401) return showLogin();
+      if (error.status === 409) applyMarks((await get('/api/sharing/marks')).items);
+      toast(error.message, 'danger');
+    }
+  });
+  render();
+}
+
+async function pickShareSource(button) {
+  const source = button.dataset.sharePick || null;
+  await whileBusy(button, async () => {
+    try {
+      const reply = await post('/api/sharing/mark/source', { studio: params().get('id'), period: button.dataset.sharePeriod, source });
+      applyMarks(reply.items);
+      forget();
+      toast(source ? `Агент возьмёт архив из ${button.textContent.trim()}` : 'Агент возьмёт самый полный архив');
     } catch (error) {
       if (error.status === 401) return showLogin();
       if (error.status === 409) applyMarks((await get('/api/sharing/marks')).items);
@@ -691,6 +710,19 @@ async function runAction(button) {
     const source = cover.kind === 'file' ? 'upload' : cover.names.length > 1 ? 'collage' : 'frame';
     return mutate(button, `/api/release/cover?id=${cover.releaseId}&source=${source}`, cover.blob, done);
   }
+  if (action === 'closure-add') {
+    const from = fromMonthInput(document.getElementById('closure-from')?.value);
+    const to = fromMonthInput(document.getElementById('closure-to')?.value);
+    if (!from) return toast('Укажи месяц, с которого студия закрыта', 'danger');
+    if (to && to < from) return toast('Конец перерыва раньше начала', 'danger');
+    return mutate(button, '/api/collection/closure', { id: Number(params().get('id')), from, to }, to ? `Перерыв добавлен: ${periodLabel(from)} — ${periodLabel(to)}` : `Студия закрыта с ${periodLabel(from)} по сей день`);
+  }
+  if (action === 'release-rename') {
+    const studio = document.getElementById('release-studio')?.value.trim() ?? '';
+    const pack = document.getElementById('release-pack')?.value.trim() ?? '';
+    if (!studio) return toast('Имя студии не может быть пустым', 'danger');
+    return mutate(button, '/api/release/rename', { id: Number(params().get('id')), studio, pack: pack || null }, renameOutcome);
+  }
   if (action === 'cover-post') {
     return mutate(button, '/api/release/cover/post', { id: Number(params().get('id')) }, (result) => coverOutcome(result, { replaced: 'Обложка в посте канала заменена' }));
   }
@@ -740,9 +772,31 @@ async function runAction(button) {
   }
 }
 
+/** Хвост сообщения про посты коллекций: где поправлено и где не вышло. */
+function collectionsTail(collections) {
+  if (!collections) return { text: '', failed: false };
+  const parts = [];
+  if (collections.replaced) parts.push(collections.replaced > 1 ? `в коллекциях (${collections.replaced})` : 'в коллекции');
+  const failed = collections.failed.map((item) => `в коллекции «${item.title}» не вышло: ${item.reason}`);
+  return { text: [parts.length ? `Также ${parts.join(', ')}.` : '', ...failed].filter(Boolean).join(' '), failed: failed.length > 0 };
+}
+
 function coverOutcome(result, texts) {
-  if (result.post === 'failed') return { text: `В Логове обложка новая, пост в канале остался прежним: ${result.reason}`, level: 'danger' };
-  return texts[result.post];
+  const tail = collectionsTail(result.collections);
+  if (result.post === 'failed') return { text: `В Логове обложка новая, пост в канале остался прежним: ${result.reason}. ${tail.text}`.trim(), level: 'danger' };
+  const base = texts[result.post];
+  return tail.text ? { text: `${base}. ${tail.text}`, level: tail.failed ? 'warning' : undefined } : base;
+}
+
+function renameOutcome(result) {
+  const tail = collectionsTail(result.collections);
+  const base = {
+    replaced: 'Подпись поправлена в Логове и в посте канала',
+    none: 'Подпись поправлена в Логове. Поста в канале у релиза нет',
+    failed: `В Логове подпись новая, пост в канале остался прежним: ${result.reason}`,
+  }[result.post];
+  const text = tail.text ? `${base}. ${tail.text}` : base;
+  return result.post === 'failed' || tail.failed ? { text, level: result.post === 'failed' ? 'danger' : 'warning' } : text;
 }
 
 /** Нажатие на кадр: добавить в выбор или убрать. Один кадр идёт обложкой как есть, из нескольких собирается коллаж. */
@@ -774,15 +828,19 @@ async function toggleFrame(name) {
 }
 
 async function pickCoverFile(input) {
-  const [file] = input.files;
+  const files = [...input.files];
   const releaseId = Number(params().get('id'));
-  if (!file || !releaseId) return;
+  if (files.length === 0 || !releaseId) return;
+  if (files.length > COLLAGE_LIMIT) {
+    input.value = '';
+    return toast(`Файлов ${files.length}, в коллаж влезает до ${COLLAGE_LIMIT}`, 'danger');
+  }
   let blob;
   try {
-    blob = await toJpeg(file);
+    blob = await coverFromFiles(files);
   } catch {
     input.value = '';
-    return toast('Файл не читается как картинка', 'danger');
+    return toast(files.length > 1 ? 'Какой-то из файлов не читается как картинка' : 'Файл не читается как картинка', 'danger');
   }
   dropCover();
   state.cover = { releaseId, kind: 'file', blob, url: URL.createObjectURL(blob) };
@@ -805,6 +863,12 @@ async function loadMoreJournal(button) {
   render();
 }
 
+/**
+ * Закрыть дравер. В «Релизах» `month` — отбор списка по месяцу, а не часть дравера:
+ * раньше крестик сбрасывал и его, и список прыгал на последний месяц.
+ */
+const closedDrawer = () => (currentTab() === 'releases' ? { id: null, sub: null } : { id: null, sub: null, month: null });
+
 // --- события ----------------------------------------------------------------
 
 const JOURNAL_TABS = { member: 'members', month: 'months', release: 'releases', collection: 'collections' };
@@ -821,11 +885,16 @@ document.addEventListener('click', async (event) => {
   }
   const filterButton = target.closest('[data-filter]');
   if (filterButton) return navigate({ [filterButton.dataset.filter]: filterButton.dataset.value, id: null, sub: null, month: null }, { replace: true });
-  if (target.closest('[data-close]')) return navigate({ id: null, sub: null, month: null });
+  if (target.closest('[data-close]')) return navigate(closedDrawer());
   const shareOpen = target.closest('[data-share-open]');
   if (shareOpen) return navigate({ id: shareOpen.dataset.shareOpen, month: shareOpen.dataset.shareMonth ?? null });
   const shareMark = target.closest('[data-share-mark]');
   if (shareMark) return toggleShareMark(shareMark);
+  const sharePick = target.closest('[data-share-pick]');
+  if (sharePick) return pickShareSource(sharePick);
+  const periodFilter = target.closest('[data-share-period-filter]');
+  if (periodFilter) return navigate({ [periodFilter.dataset.sharePeriodFilter]: toggledPeriodFilter({ name: periodFilter.dataset.sharePeriodFilter, value: periodFilter.dataset.value }) }, { replace: true });
+  if (target.closest('[data-share-period-reset]')) return navigate({ years: null, mons: null }, { replace: true });
   const shareSource = target.closest('[data-share-source]');
   if (shareSource) return navigate({ src: toggledSources(shareSource.dataset.shareSource) }, { replace: true });
   const shareToggle = target.closest('[data-share-toggle]');
@@ -871,6 +940,8 @@ document.addEventListener('click', async (event) => {
     if (data) patch(document.getElementById('releases-table'), releasesTable(data, state.releaseMonths));
     return;
   }
+  const closureRemove = target.closest('[data-closure-remove]');
+  if (closureRemove) return mutate(closureRemove, '/api/collection/closure', { id: Number(params().get('id')), remove: Number(closureRemove.dataset.closureRemove) }, 'Перерыв убран');
   const collectionSkip = target.closest('[data-collection-skip]');
   if (collectionSkip) {
     const on = collectionSkip.getAttribute('aria-pressed') !== 'true';
@@ -968,7 +1039,7 @@ document.addEventListener('keydown', (event) => {
   if (event.key !== 'Escape' || drawer.hidden || event.defaultPrevented) return;
   if (document.querySelector('dialog[open], .ops-pop:not([hidden])')) return;
   event.preventDefault();
-  navigate({ id: null, sub: null, month: null });
+  navigate(closedDrawer());
 });
 
 window.addEventListener('popstate', () => render());

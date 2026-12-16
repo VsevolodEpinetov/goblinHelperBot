@@ -3,6 +3,7 @@ import { z } from 'zod';
 import { db } from '../db/client';
 import { recordAudit } from '../features/audit';
 
+import { readSkipRows } from './collection-closures';
 import { COLLECTION_STATUSES, fillsInOrder, readCollection } from './collections';
 
 /**
@@ -101,9 +102,7 @@ export async function readState(): Promise<unknown> {
       Array<{ collection_id: number; period: string | null; message_id: number }>
     >,
     db('collection_fills').select('id', 'collection_id', 'period', 'status', 'source'),
-    db('collection_skips').select('collection_id', 'period') as Promise<
-      Array<{ collection_id: number; period: string }>
-    >,
+    readSkipRows(),
     db('releases').select(
       'id',
       'period',

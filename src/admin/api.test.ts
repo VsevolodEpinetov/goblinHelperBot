@@ -38,6 +38,8 @@ vi.mock('./collections', () => ({
   saveCollection,
   setGuest: vi.fn(),
   setFills: vi.fn(async () => ({})),
+  addClosure: vi.fn(async () => ({})),
+  removeClosure: vi.fn(async () => ({})),
   collectionsOfPayments: vi.fn(),
   collectionsOfPerson: vi.fn(),
 }));
@@ -55,11 +57,19 @@ vi.mock('./sharing', () => ({ readSharingSnapshot: async () => Buffer.from('x') 
 vi.mock('./sharing-marks', () => ({
   listSharingMarks: async () => [],
   setSharingMark: async () => [],
+  setMarkSource: async () => [],
+  MARK_TIERS: ['regular', 'plus', 'collection'],
+  MARK_SOURCES: ['k2m', 'mpe', 'sop', 'bunker'],
 }));
 vi.mock('./release-cover', () => ({
   readReleaseMedia: async () => ({ body: Buffer.from('x'), contentType: 'image/jpeg' }),
   replaceCoverWithUpload: async () => ({ post: 'none', reason: null }),
   retryPostCover: async () => ({ post: 'none', reason: null }),
+  renameRelease: async () => ({
+    post: 'none',
+    reason: null,
+    collections: { replaced: 0, failed: [] },
+  }),
 }));
 
 import { buildRoutes } from './api';
@@ -77,9 +87,11 @@ const ARCHIVE_ROUTES = new Set([
   'GET /api/release/media',
   'POST /api/release/cover',
   'POST /api/release/cover/post',
+  'POST /api/release/rename',
   'GET /api/sharing',
   'GET /api/sharing/marks',
   'POST /api/sharing/mark',
+  'POST /api/sharing/mark/source',
   'GET /api/collections',
   'GET /api/collection',
   'POST /api/collection/create',
@@ -87,6 +99,7 @@ const ARCHIVE_ROUTES = new Set([
   'POST /api/collection/build',
   'POST /api/collection/fill',
   'POST /api/collection/skip',
+  'POST /api/collection/closure',
   'GET /api/journal',
   'GET /api/queue',
   'POST /api/recheck',

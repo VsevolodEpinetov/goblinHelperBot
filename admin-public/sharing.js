@@ -51,8 +51,11 @@ const LAIR_TESTS = {
   marked: (cell) => Boolean(cell.marks),
 };
 
-const TIERS = ['regular', 'plus'];
-const TIER_LABELS = { regular: 'в обычный', plus: 'в расширенный' };
+const TIERS = ['regular', 'plus', 'collection'];
+const TIER_LABELS = { regular: 'в обычный', plus: 'в расширенный', collection: 'в коллекцию' };
+/** Ключ имени студии для сверки с коллекциями: без регистра, пробелов и знаков. */
+const nameKey = (name) => String(name).toLowerCase().replace(/[^a-z0-9а-яё]/g, '');
+const hasCollection = (studio) => [studio.name, ...studio.variants].some((name) => sharing.collections.has(nameKey(name)));
 /** Статусы пометки ведёт агент пайплайна; снять её можно, пока он не взял релиз в работу. */
 const MARK_STATUS = {
   queued: { label: 'в очереди', tone: '', icon: 'flag' },
@@ -63,7 +66,7 @@ const MARK_STATUS = {
 };
 const isPending = (mark) => mark && mark.status !== 'shipped';
 
-export const sharing = { status: 'idle', data: null, error: null, marks: new Map(), marksVersion: 0 };
+export const sharing = { status: 'idle', data: null, error: null, marks: new Map(), marksVersion: 0, collections: new Set() };
 
 const markKey = (studio, period) => `${studio}|${period}`;
 
@@ -124,7 +127,8 @@ export async function loadSharing({ force = false } = {}) {
   if (sharing.status === 'loading' || (sharing.status === 'ready' && !force)) return;
   sharing.status = sharing.data ? 'ready' : 'loading';
   try {
-    const [snapshot, marks] = await Promise.all([get('/api/sharing'), get('/api/sharing/marks')]);
+    const [snapshot, marks, collections] = await Promise.all([get('/api/sharing'), get('/api/sharing/marks'), get('/api/collections')]);
+    sharing.collections = new Set(collections.items.filter((item) => item.hasChannel && item.canPost).flatMap((item) => item.names.map(nameKey)));
     sharing.data = prepare(snapshot);
     applyMarks(marks.items);
     sharing.status = 'ready';
@@ -146,7 +150,10 @@ function filters() {
   const query = params();
   const hidden = new Set((query.get('src') ?? '').split(',').filter(Boolean));
   const lair = query.get('lair');
+  const listOf = (name) => (query.get(name) ?? '').split(',').filter(Boolean);
   return {
+    years: listOf('years'),
+    months: listOf('mons'),
     view: query.get('view') === 'unparsed' ? 'unparsed' : 'grid',
     search: (query.get('q') ?? '').trim().toLowerCase(),
     sources: SOURCES.filter((source) => !hidden.has(source)),
@@ -157,9 +164,18 @@ function filters() {
   };
 }
 
+/** Месяцы-столбцы под отбор по годам и месяцам: пустой отбор — все. */
+function visibleMonths(data, filter) {
+  return data.months.filter((period) => {
+    const [year, month] = period.split('_');
+    return (!filter.years.length || filter.years.includes(year)) && (!filter.months.length || filter.months.includes(month));
+  });
+}
+
 /** Строки под текущие фильтры: у каждой — только те клетки, что прошли отбор. */
 function visibleRows(data, filter) {
   const test = LAIR_TESTS[filter.lair];
+  const columns = new Map(visibleMonths(data, filter).map((period, index) => [period, index]));
   const rows = [];
   for (const studio of data.studios) {
     if (filter.search && !studio.hay.includes(filter.search)) continue;
@@ -167,8 +183,9 @@ function visibleRows(data, filter) {
     if (filter.skipSingles && studio.cells.length <= 1) continue;
     const cells = [];
     for (const cell of studio.cells) {
+      if (!columns.has(cell.period)) continue;
       const count = filter.sources.reduce((sum, source) => sum + (cell.sources[source] ? 1 : 0), 0);
-      const shown = { ...cell, count, marks: sharing.marks.get(markKey(studio.name, cell.period)) ?? null };
+      const shown = { ...cell, column: columns.get(cell.period), count, marks: sharing.marks.get(markKey(studio.name, cell.period)) ?? null };
       if (test(shown)) cells.push(shown);
     }
     if (cells.length) rows.push({ studio, cells });
@@ -228,6 +245,18 @@ function toolbar(data, filter) {
       ${segment({ name: 'lair', value: filter.lair, options: LAIR_FILTERS, label: 'Что с релизом в логове' })}
       <button type="button" class="ops-chip" data-share-toggle="once" aria-pressed="${String(filter.skipSingles)}">Без разовых студий</button>
       ${segment({ name: 'sort', value: filter.sort, options: [['name', 'По алфавиту'], ['count', 'По числу релизов']], label: 'Порядок студий' })}
+    </div>
+    <div class="ops-row share-filters">
+      <div class="ops-chips" role="group" aria-label="Годы">
+        ${[...new Set(data.months.map((period) => period.slice(0, 4)))].reverse().map((year) => html`<button type="button" class="ops-chip" data-share-period-filter="years" data-value="${year}" aria-pressed="${String(filter.years.includes(year))}">${year}</button>`)}
+      </div>
+      <div class="ops-chips" role="group" aria-label="Месяцы">
+        ${MONTH_SHORT.map((label, index) => {
+          const value = String(index + 1).padStart(2, '0');
+          return html`<button type="button" class="ops-chip" data-share-period-filter="mons" data-value="${value}" aria-pressed="${String(filter.months.includes(value))}">${label}</button>`;
+        })}
+      </div>
+      ${filter.years.length || filter.months.length ? html`<button type="button" class="ops-btn ghost sm" data-share-period-reset>${icon('x')}Все месяцы</button>` : ''}
     </div>
   </div>`;
 }
@@ -310,7 +339,8 @@ function rememberEdge(area) {
 }
 
 function mountGrid({ area, data, filter }) {
-  const signature = JSON.stringify([data.builtAt, filter.search, filter.sources, filter.lair, filter.skipSingles, filter.sort]);
+  const signature = JSON.stringify([data.builtAt, filter.search, filter.sources, filter.lair, filter.skipSingles, filter.sort, filter.years, filter.months]);
+  const months = visibleMonths(data, filter);
   const fresh = grid.area !== area || !area.querySelector('.share-canvas');
   const sameRows = grid.signature === signature;
   if (!fresh && sameRows && grid.marksVersion === sharing.marksVersion) return paintWindow();
@@ -318,17 +348,22 @@ function mountGrid({ area, data, filter }) {
   grid.signature = signature;
   grid.marksVersion = sharing.marksVersion;
   grid.window = null;
-  const width = NAME_WIDTH + data.months.length * CELL_WIDTH;
+  const width = NAME_WIDTH + months.length * CELL_WIDTH;
   const height = HEAD_HEIGHT + grid.rows.length * ROW_HEIGHT;
-  if (fresh) {
+  // Столбцы меняются вместе с отбором по годам и месяцам — холст строим заново.
+  const columnsChanged = grid.columns !== months.join(',');
+  grid.columns = months.join(',');
+  if (fresh || columnsChanged) {
     resizeWatch.disconnect();
     grid.area = area;
     grid.width = 0;
     // Линия перед каждым январём — фоном, а не элементами: она одна на все строки.
-    const january = data.months.findIndex((period) => period.endsWith('_01'));
-    area.innerHTML = `<div class="share-canvas" style="width:${width}px;--january:${Math.max(0, january) * CELL_WIDTH}px;--year:${12 * CELL_WIDTH}px">${headMarkup(data.months)}<div class="share-lines"></div><div class="share-rows"></div></div>
+    // При отборе по месяцам годы неравной длины, и линия только врала бы.
+    const january = months.findIndex((period) => period.endsWith('_01'));
+    const lines = filter.months.length ? '' : `--january:${Math.max(0, january) * CELL_WIDTH}px;--year:${12 * CELL_WIDTH}px`;
+    area.innerHTML = `<div class="share-canvas${filter.months.length ? ' no-lines' : ''}" style="width:${width}px;${lines}">${headMarkup(months)}<div class="share-lines"></div><div class="share-rows"></div></div>
       <div class="ops-empty share-none" hidden>${icon('search-x')}Под такой отбор ничего не подходит</div>`;
-    area.addEventListener('scroll', () => { hideTip(); schedulePaint(); rememberEdge(area); }, { passive: true });
+    if (fresh) area.addEventListener('scroll', () => { hideTip(); schedulePaint(); rememberEdge(area); }, { passive: true });
     resizeWatch.observe(area);
     // Свежие месяцы справа — с них и начинаем: ради них сюда и заходят.
     area.scrollLeft = area.scrollWidth;
@@ -441,14 +476,31 @@ function lairCell({ cell, releaseId }) {
 }
 
 /**
+ * Откуда брать архив, когда источников у месяца несколько. Видно, пока есть пометка,
+ * которую агент ещё не взял: выбор относится к ней.
+ */
+function sourcePick({ cell, marks }) {
+  const sources = SOURCES.filter((source) => cell.sources[source]);
+  const open = TIERS.map((tier) => marks?.[tier]).filter((mark) => mark && (mark.status === 'queued' || mark.status === 'failed'));
+  if (sources.length < 2 || !open.length) return '';
+  const chosen = open[0].source ?? null;
+  return html`<div class="share-marks"><span class="t3">Брать из</span>
+    <button type="button" class="ops-chip" data-share-pick="" data-share-period="${cell.period}" aria-pressed="${String(chosen === null)}">Самый полный</button>
+    ${sources.map((source) => html`<button type="button" class="ops-chip" data-share-pick="${source}" data-share-period="${cell.period}" aria-pressed="${String(chosen === source)}">${SOURCE_LABELS[source]}</button>`)}
+  </div>`;
+}
+
+/**
  * Куда доложить релиз. Пока агент не взял пометку, это переключатель; дальше — статус,
  * который ведёт агент: метка кнопкой не притворяется.
  */
 function markCell({ studio, cell }) {
   if (!Object.keys(cell.sources).length) return '';
   const marks = sharing.marks.get(markKey(studio.name, cell.period));
-  return html`<div class="share-marks"><span class="t3">Доложить</span>
-    ${TIERS.map((tier) => {
+  // В коллекцию — только если у студии есть канал коллекции, куда Гоблин Шеф может писать.
+  const tiers = TIERS.filter((tier) => tier !== 'collection' || hasCollection(studio) || marks?.collection);
+  return html`${sourcePick({ cell, marks })}<div class="share-marks"><span class="t3">Доложить</span>
+    ${tiers.map((tier) => {
       const mark = marks?.[tier];
       if (mark && mark.status !== 'queued' && mark.status !== 'failed') {
         const status = MARK_STATUS[mark.status];
@@ -508,6 +560,14 @@ export function studioDrawer({ name, month, releases }) {
         })}
       </div>
     </div>`;
+}
+
+/** Переключить год или месяц в отборе матрицы. */
+export function toggledPeriodFilter({ name, value }) {
+  const chosen = new Set((params().get(name) ?? '').split(',').filter(Boolean));
+  if (chosen.has(value)) chosen.delete(value);
+  else chosen.add(value);
+  return chosen.size ? [...chosen].sort().join(',') : null;
 }
 
 /** Переключить источник в адресе: в нём хранятся выключенные, чтобы пустой адрес значил «все». */

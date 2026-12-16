@@ -803,11 +803,26 @@ export function releaseDrawer(release, pending) {
           </div>`
         : currentCover}
       <div class="stack">
+        <h3 class="section-title">Подпись</h3>
+        <div class="release-caption">
+          <div class="ops-field"><label class="ops-label" for="release-studio">Студия</label>
+            <label class="ops-input"><input id="release-studio" type="text" value="${release.studio}" maxlength="120" autocomplete="off" /></label></div>
+          <div class="ops-field"><label class="ops-label" for="release-pack">Пак</label>
+            <label class="ops-input"><input id="release-pack" type="text" value="${release.pack ?? ''}" maxlength="200" placeholder="названия нет" autocomplete="off" /></label></div>
+          <button class="ops-btn" data-action="release-rename">${icon('check')}Сохранить подпись</button>
+        </div>
+        <span class="ops-hint">Поменяется в Логове, в посте канала и в коллекции студии</span>
+      </div>
+      <div class="stack">
         <h3 class="section-title">Новая обложка</h3>
         <div class="ops-line">
-          <label class="ops-btn" for="cover-file">${icon('upload')}Загрузить файл</label>
-          <input class="visually-hidden" id="cover-file" type="file" accept="image/*" />
-          ${hasFrames ? html`<span class="ops-hint">${full ? `Выбрано ${COLLAGE_LIMIT} кадров — это предел` : `или выбери кадры ниже: несколько соберутся в коллаж в порядке выбора, до ${COLLAGE_LIMIT}`}</span>` : ''}
+          <label class="ops-btn" for="cover-file">${icon('upload')}Загрузить файлы</label>
+          <input class="visually-hidden" id="cover-file" type="file" accept="image/*" multiple />
+          <span class="ops-hint">${full
+            ? `Выбрано ${COLLAGE_LIMIT} кадров — это предел`
+            : hasFrames
+              ? `Несколько файлов или кадров ниже соберутся в коллаж, до ${COLLAGE_LIMIT}. Файлы встанут по порядку имён, кадры — в порядке выбора`
+              : `Несколько файлов соберутся в коллаж по порядку имён, до ${COLLAGE_LIMIT}`}</span>
         </div>
       </div>
       ${release.frames.length
@@ -868,6 +883,7 @@ export function journalAction(entry) {
     'trophy.grant': 'Выдал трофей',
     'release.cover': 'Заменил обложку релиза',
     'release.cover_post': 'Заменил обложку в посте',
+    'release.rename': 'Поправил подпись релиза',
     'sharing.mark': 'Пометил доложить',
     'sharing.unmark': 'Снял пометку «доложить»',
     'collection.create': 'Завёл коллекцию',
@@ -883,6 +899,9 @@ export function journalAction(entry) {
     'collection.fill_failed': 'Не смог доложить месяц',
     'collection.skip': 'Отметил: релиза не было',
     'collection.skip_cancel': 'Снял пометку «релиза не было»',
+    'collection.closure': 'Отметил перерыв студии',
+    'collection.closure_cancel': 'Убрал перерыв студии',
+    'sharing.source': 'Выбрал источник для пометки',
     'collection.recheck': 'Попросил перепроверить канал коллекции',
     'release.recheck': 'Попросил перечитать каналы месяца',
     'access.login': 'Вошёл в админку',
@@ -931,6 +950,11 @@ export function journalDetail(entry) {
       return capital(periodLabel(detail.period));
     case 'collection.built':
       return `месяцев в очереди: ${detail.months}`;
+    case 'collection.closure':
+    case 'collection.closure_cancel':
+      return detail.to ? `${capital(periodLabel(detail.from))} — ${periodLabel(detail.to)}` : `с ${periodLabel(detail.from)} по сей день`;
+    case 'release.rename':
+      return `${capital(periodLabel(detail.period))} · ${[detail.before?.studio !== detail.after?.studio ? `${detail.before?.studio} → ${detail.after?.studio}` : '', detail.before?.pack !== detail.after?.pack ? `пак: ${detail.after?.pack ?? 'без названия'}` : ''].filter(Boolean).join(' · ')}`;
     case 'release.cover':
     case 'release.cover_post':
       return `${capital(periodLabel(detail.period))}${{ collage: ' · коллаж из кадров', frame: ' · кадр релиза' }[detail.source] ?? ''}${{ failed: ' · пост остался прежним', none: ' · поста в канале нет' }[detail.post] ?? ''}`;

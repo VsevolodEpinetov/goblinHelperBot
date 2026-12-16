@@ -9,8 +9,12 @@ import { HttpError } from './http';
  * обложку в чате превью и заливает. Статус ведёт он же, админка его только показывает.
  */
 
-export type MarkTier = 'regular' | 'plus';
+export const MARK_TIERS = ['regular', 'plus', 'collection'] as const;
+/** collection — сразу в канал коллекции студии, минуя канал месяца. */
+export type MarkTier = (typeof MARK_TIERS)[number];
 export type MarkStatus = 'queued' | 'building' | 'review' | 'shipped' | 'failed';
+export const MARK_SOURCES = ['k2m', 'mpe', 'sop', 'bunker'] as const;
+export type MarkSource = (typeof MARK_SOURCES)[number];
 
 export interface SharingMark {
   studio: string;
@@ -18,22 +22,18 @@ export interface SharingMark {
   tier: MarkTier;
   status: MarkStatus;
   note: string | null;
+  /** Откуда брать архив; null — агент выбирает самый полный. */
+  source: MarkSource | null;
 }
 
-interface MarkRow {
-  studio: string;
-  period: string;
-  tier: MarkTier;
-  status: MarkStatus;
-  note: string | null;
-}
+type MarkRow = SharingMark;
 
 /** Пока агент не взял пометку в работу (или она не удалась), её можно снять. */
 const REMOVABLE: ReadonlySet<MarkStatus> = new Set(['queued', 'failed']);
 
 export async function listSharingMarks(): Promise<SharingMark[]> {
   const rows: MarkRow[] = await db('sharing_marks')
-    .select('studio', 'period', 'tier', 'status', 'note')
+    .select('studio', 'period', 'tier', 'status', 'note', 'source')
     .orderBy(['period', 'studio']);
   return rows.map((row) => ({ ...row }));
 }
@@ -73,6 +73,30 @@ export async function setSharingMark(input: SetMarkInput): Promise<SharingMark[]
     kind: 'sharing',
     action: 'sharing.unmark',
     detail: key,
+  });
+  return listSharingMarks();
+}
+
+/** Источник для всех пометок студии и месяца, которые агент ещё не взял. */
+export async function setMarkSource(input: {
+  actorId: number;
+  studio: string;
+  period: string;
+  source: MarkSource | null;
+}): Promise<SharingMark[]> {
+  const key = { studio: input.studio, period: input.period };
+  const changed = await db('sharing_marks')
+    .where(key)
+    .whereIn('status', [...REMOVABLE])
+    .update({ source: input.source, updated_at: db.fn.now() });
+  if (changed === 0) {
+    throw new HttpError(409, 'mark_in_work', 'Агент уже взял релиз в работу — источник не сменить');
+  }
+  await recordAudit({
+    actorId: input.actorId,
+    kind: 'sharing',
+    action: 'sharing.source',
+    detail: { ...key, source: input.source },
   });
   return listSharingMarks();
 }
