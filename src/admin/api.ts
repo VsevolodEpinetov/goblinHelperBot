@@ -22,6 +22,7 @@ import {
   createSession,
   dropSession,
   readSession,
+  runsPolls,
   type Access,
 } from './auth';
 import {
@@ -66,6 +67,7 @@ import {
   type JsonReply,
   type RequestContext,
 } from './http';
+import { addPlanRow, PLAN_STATUSES, readPlan, removePlanRow, updatePlanRow } from './month-plan';
 import {
   readReleaseMedia,
   renameRelease,
@@ -82,24 +84,35 @@ import {
   setSharingMark,
 } from './sharing-marks';
 import { chatTitles } from './titles';
+import {
+  addCandidate,
+  approveRound,
+  closeRound,
+  launchRound,
+  readVoting,
+  removeCandidate,
+} from './voting';
 
 interface Viewer {
   userId: number;
   access: Access;
+  /** Ведущий опросов: запускает, закрывает и утверждает голосование. */
+  runsPolls: boolean;
 }
 
 /** Роль читается из базы на каждом запросе: тот, с кого её сняли, выходит сразу, а не через 12 часов. */
 async function viewerOf(ctx: RequestContext): Promise<Viewer> {
   const userId = await readSession(ctx.sessionToken);
   if (!userId) throw new HttpError(401, 'no_session');
-  const access = accessFor(await getRolesForUser(db, userId));
+  const roles = await getRolesForUser(db, userId);
+  const access = accessFor(roles);
   if (!access) {
     await dropSession(ctx.sessionToken);
     throw new HttpError(401, 'no_session');
   }
-  // Через дверь за Cloudflare ходят только архивариусы: совет и его разделы остаются за VPN.
-  if (ctx.door === 'public' && access !== 'archive') throw new HttpError(401, 'no_session');
-  return { userId, access };
+  // Через дверь за Cloudflare ходят архивариусы и ведущие опросов: совет и его разделы остаются за VPN.
+  if (ctx.door === 'public' && access === 'council') throw new HttpError(401, 'no_session');
+  return { userId, access, runsPolls: runsPolls(roles) };
 }
 
 type Guarded = (ctx: RequestContext, viewer: Viewer) => Promise<JsonReply | BinaryReply>;
@@ -121,9 +134,17 @@ const allow =
 const council = allow(['council']);
 /** Релизы, шеринг и коллекции без людей и цен — совет и архивариус. */
 const archive = allow(['council', 'archive']);
+/** Голосования и план месяца видят все, кого пускают в админку. */
+const voting = allow(['council', 'archive', 'polls']);
+
+function requirePolls(viewer: Viewer): void {
+  if (!viewer.runsPolls) {
+    throw new HttpError(403, 'polls_only', 'Это делает ведущий опросов — нужна роль adminPolls');
+  }
+}
 
 /** Разделы журнала, которые видит архивариус, и действия в них, где названы люди. */
-const ARCHIVE_AUDIT_KINDS = ['releases', 'sharing', 'collections'] as const;
+const ARCHIVE_AUDIT_KINDS = ['releases', 'sharing', 'collections', 'voting'] as const;
 const ARCHIVE_HIDDEN_ACTIONS = ['collection.guest_add', 'collection.guest_remove'] as const;
 const ARCHIVE_HIDDEN_DETAIL = ['listed', 'priceStars', 'priceRub', 'seatLimit'] as const;
 
@@ -171,6 +192,7 @@ const AUDIT_KINDS = [
   'releases',
   'sharing',
   'collections',
+  'voting',
   'access',
 ] as const;
 
@@ -186,7 +208,7 @@ export function buildRoutes(): Record<string, Handler> {
       const { token } = parse(z.object({ token: z.string().min(20).max(100) }), ctx.body);
       const userId = await consumeLoginToken(token);
       const access = userId ? accessFor(await getRolesForUser(db, userId)) : null;
-      if (!userId || !access || (ctx.door === 'public' && access !== 'archive')) {
+      if (!userId || !access || (ctx.door === 'public' && access === 'council')) {
         throw new HttpError(
           401,
           'bad_link',
@@ -208,7 +230,7 @@ export function buildRoutes(): Record<string, Handler> {
       return { body: { ok: true }, setSession: 'clear' };
     },
 
-    'GET /api/me': archive(async (_ctx, viewer) => {
+    'GET /api/me': voting(async (_ctx, viewer) => {
       const [user, roles] = await Promise.all([
         db('users').where('id', viewer.userId).first('first_name', 'username'),
         getRolesForUser(db, viewer.userId),
@@ -219,6 +241,7 @@ export function buildRoutes(): Record<string, Handler> {
           name: user?.first_name ?? user?.username ?? 'совет',
           roles,
           access: viewer.access,
+          runsPolls: viewer.runsPolls,
           period: thisPeriod(),
         },
       };
@@ -700,6 +723,83 @@ export function buildRoutes(): Record<string, Handler> {
         limit: 100,
       });
       return { body: { items } };
+    }),
+
+    'GET /api/voting': voting(async (ctx) => {
+      const period = parse(PERIOD, ctx.url.searchParams.get('period') ?? thisPeriod());
+      return { body: await readVoting(period) };
+    }),
+
+    'POST /api/voting/candidate': voting(async (ctx, viewer) => {
+      requirePolls(viewer);
+      const body = parse(
+        z.object({ period: PERIOD, name: z.string().trim().min(1).max(200), on: z.boolean() }),
+        ctx.body,
+      );
+      const input = { actorId: viewer.userId, name: body.name, period: body.period };
+      return { body: body.on ? await addCandidate(input) : await removeCandidate(input) };
+    }),
+
+    'POST /api/voting/launch': voting(async (ctx, viewer) => {
+      requirePolls(viewer);
+      const { period } = parse(z.object({ period: PERIOD }), ctx.body);
+      return { body: await launchRound({ actorId: viewer.userId, period }) };
+    }),
+
+    'POST /api/voting/close': voting(async (ctx, viewer) => {
+      requirePolls(viewer);
+      const { period } = parse(z.object({ period: PERIOD }), ctx.body);
+      return { body: await closeRound({ actorId: viewer.userId, period }) };
+    }),
+
+    'POST /api/voting/approve': voting(async (ctx, viewer) => {
+      requirePolls(viewer);
+      const body = parse(
+        z.object({
+          period: PERIOD,
+          winners: z
+            .array(
+              z.object({
+                studio: z.string().min(1).max(200),
+                as: z.string().trim().max(200),
+              }),
+            )
+            .max(500),
+        }),
+        ctx.body,
+      );
+      return { body: await approveRound({ actorId: viewer.userId, ...body }) };
+    }),
+
+    'GET /api/plan': voting(async (ctx) => {
+      const period = parse(PERIOD, ctx.url.searchParams.get('period') ?? thisPeriod());
+      return { body: await readPlan(period) };
+    }),
+
+    'POST /api/plan/add': voting(async (ctx, viewer) => {
+      const body = parse(
+        z.object({ period: PERIOD, studio: z.string().trim().min(1).max(200) }),
+        ctx.body,
+      );
+      return { body: await addPlanRow({ actorId: viewer.userId, ...body }) };
+    }),
+
+    'POST /api/plan/remove': voting(async (ctx, viewer) => {
+      const { id } = parse(z.object({ id: z.number().int().positive() }), ctx.body);
+      return { body: await removePlanRow({ actorId: viewer.userId, id }) };
+    }),
+
+    'POST /api/plan/update': voting(async (ctx, viewer) => {
+      const body = parse(
+        z.object({
+          id: z.number().int().positive(),
+          responsible: z.string().max(100).optional(),
+          status: z.enum(PLAN_STATUSES).optional(),
+          note: z.string().max(500).nullable().optional(),
+        }),
+        ctx.body,
+      );
+      return { body: await updatePlanRow({ actorId: viewer.userId, ...body }) };
     }),
   };
 }

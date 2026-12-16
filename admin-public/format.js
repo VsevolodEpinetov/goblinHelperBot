@@ -7,6 +7,16 @@ export const DATE = new Intl.DateTimeFormat('ru-RU', { day: 'numeric', month: 'l
 export const params = () => new URLSearchParams(location.search);
 export const capital = (text) => text.charAt(0).toUpperCase() + text.slice(1);
 
+/** «1 студия», «2 студии», «5 студий». */
+export function plural(count, [one, few, many]) {
+  const tens = count % 100;
+  const units = count % 10;
+  if (tens >= 11 && tens <= 14) return `${count} ${many}`;
+  if (units === 1) return `${count} ${one}`;
+  if (units >= 2 && units <= 4) return `${count} ${few}`;
+  return `${count} ${many}`;
+}
+
 export function periodLabel(period) {
   const [year, month] = period.split('_');
   return `${MONTHS[Number(month) - 1]} ${year}`;

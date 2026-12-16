@@ -775,3 +775,41 @@ label.ops-btn {
 .share-canvas.no-lines .share-lines {
   display: none;
 }
+
+/* «Голосования»: шапка голосования, кандидаты или итоги, план месяца. */
+.voting-page {
+  padding: 16px 24px 32px;
+  gap: 12px;
+}
+.voting-card {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 14px 16px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--surface);
+}
+.voting-head {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.voting-month > .ops-input {
+  width: 180px;
+}
+.voting-add > .ops-input {
+  max-width: 420px;
+}
+.cols-voting-candidates {
+  --cols: minmax(200px, 1.4fr) 140px minmax(160px, 1fr) 90px;
+}
+.cols-voting-tally {
+  --cols: 40px minmax(200px, 1.4fr) 80px minmax(160px, 1fr);
+}
+.cols-voting-count {
+  --cols: 40px minmax(180px, 1.2fr) 80px minmax(150px, 1fr) minmax(180px, 1fr) 100px;
+}
+.cols-voting-plan {
+  --cols: minmax(200px, 1.4fr) 150px minmax(150px, 1fr) 140px 170px 190px;
+}

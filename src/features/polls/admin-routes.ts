@@ -1,7 +1,6 @@
 import { Markup } from 'telegraf';
 import type { Telegraf } from 'telegraf';
 
-import { featureConfig } from '../../core/config';
 import { answerThenEdit } from '../../core/nav';
 import { logger } from '../../core/observability';
 import { requireRoles } from '../../core/permissions';
@@ -9,21 +8,12 @@ import { router } from '../../core/router';
 import { db } from '../../db/client';
 
 import { POLLS_ROLES } from './constants';
-import { adminMenu, pollsLaunchConfirm, pollsMenuRow, pollsResetConfirm } from './menus';
-import {
-  getAllStudios,
-  listCoreStudios,
-  listDynamicStudios,
-  resetCoreStudios,
-  resetDynamicStudios,
-} from './repo';
+import { adminMenu, pollsMenuRow, pollsResetConfirm } from './menus';
+import { listCoreStudios, listDynamicStudios, resetCoreStudios, resetDynamicStudios } from './repo';
 import { pollsCallback } from './schemas';
-import { buildPollChunks } from './service';
 
-const NO_GROUP_MSG =
-  '🕯 Общего чата нет на примете, старейшина — <code>MAIN_GROUP_ID</code> не прописан. Некуда слать опросы. Настрой логово, тогда и запущу.';
-const EMPTY_LISTS_MSG =
-  '🌑 Оба списка пусты, старейшина — ни одной студии. Выносить на голосование нечего.';
+const LAUNCH_MOVED_MSG =
+  '⚖️ Голосование теперь запускается в админке логова, вкладка «Голосования»: там же видны голоса и итоги. Кандидатов по-прежнему собирай «+» в чате.';
 
 export function registerAdminRoutes(bot: Telegraf): void {
   bot.command('polls', requireRoles(...POLLS_ROLES), async (ctx) => {
@@ -95,55 +85,10 @@ export function registerAdminRoutes(bot: Telegraf): void {
           );
           break;
         }
-        case 'polLaunch': {
-          const fc = featureConfig();
-          if (!fc.mainGroupId) {
-            await answerThenEdit(ctx, NO_GROUP_MSG, {
-              parse_mode: 'HTML',
-              ...Markup.inlineKeyboard([pollsMenuRow()]),
-            });
-            break;
-          }
-          const studios = await getAllStudios(db);
-          if (studios.length === 0) {
-            await answerThenEdit(ctx, EMPTY_LISTS_MSG, Markup.inlineKeyboard([pollsMenuRow()]));
-            break;
-          }
-          const chunks = buildPollChunks(studios);
-          await answerThenEdit(
-            ctx,
-            `⚖️ Студий на голосование — <b>${studios.length}</b>. Разобью их на <b>${chunks.length}</b> опрос(ов) и разошлю в общий чат, старейшина. Слово скажешь — и обряд пошёл.`,
-            { parse_mode: 'HTML', ...pollsLaunchConfirm() },
-          );
-          break;
-        }
+        case 'polLaunch':
         case 'polLaunchYes': {
-          const fc = featureConfig();
-          if (!fc.mainGroupId) {
-            await answerThenEdit(ctx, NO_GROUP_MSG, {
-              parse_mode: 'HTML',
-              ...Markup.inlineKeyboard([pollsMenuRow()]),
-            });
-            break;
-          }
-          const studios = await getAllStudios(db);
-          if (studios.length === 0) {
-            await answerThenEdit(ctx, EMPTY_LISTS_MSG, Markup.inlineKeyboard([pollsMenuRow()]));
-            break;
-          }
-          const chunks = buildPollChunks(studios);
-          for (let i = 0; i < chunks.length; i++) {
-            await ctx.telegram.sendPoll(fc.mainGroupId, `Голосование. Часть ${i + 1}`, chunks[i]!, {
-              is_anonymous: false,
-              allows_multiple_answers: true,
-              message_thread_id: fc.pollsTopicId,
-            });
-          }
-          await answerThenEdit(
-            ctx,
-            `🔥 Сделано, старейшина. В общий чат ушло <b>${chunks.length}</b> опрос(ов) — пусть голосуют.`,
-            { parse_mode: 'HTML', ...Markup.inlineKeyboard([pollsMenuRow()]) },
-          );
+          // Опросы, запущенные отсюда, прошли бы мимо учёта голосов: запуск теперь в админке.
+          await answerThenEdit(ctx, LAUNCH_MOVED_MSG, Markup.inlineKeyboard([pollsMenuRow()]));
           break;
         }
       }

@@ -16,7 +16,7 @@ import { redis } from '../core/redis';
 const LOGIN_TTL_SECONDS = 10 * 60;
 const SESSION_TTL_SECONDS = 12 * 60 * 60;
 
-export type Access = 'council' | 'archive';
+export type Access = 'council' | 'archive' | 'polls';
 
 let namespace = 'admin:unset';
 
@@ -32,13 +32,17 @@ const userSessionsKey = (userId: number) => `${namespace}:sessions:${userId}`;
 /**
  * Кто и куда пускается. Совет — роль super, ему открыто всё. Архивариус (archivist)
  * ведёт релизы, шеринг и коллекции и не видит людей, заявок и оплат: какие маршруты
- * ему открыты, решает api.ts. Ведущий опросов (adminPolls) получит доступ вместе с
- * разделом «Опросы».
+ * ему открыты, решает api.ts. Ведущему опросов (adminPolls) без других ролей открыта только
+ * вкладка «Голосования».
  */
 export function accessFor(roles: readonly string[]): Access | null {
   if (roles.includes('super')) return 'council';
-  return roles.includes('archivist') ? 'archive' : null;
+  if (roles.includes('archivist')) return 'archive';
+  return roles.includes('adminPolls') ? 'polls' : null;
 }
+
+/** Запускать, закрывать и утверждать голосование может только ведущий опросов, даже из совета. */
+export const runsPolls = (roles: readonly string[]): boolean => roles.includes('adminPolls');
 
 export async function createLoginToken(userId: number): Promise<string> {
   const token = randomBytes(32).toString('base64url');

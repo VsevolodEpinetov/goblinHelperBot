@@ -19,6 +19,7 @@ export type AuditKind =
   | 'releases'
   | 'sharing'
   | 'collections'
+  | 'voting'
   | 'access';
 
 export type AuditTargetType = 'member' | 'month' | 'council' | 'release' | 'collection';

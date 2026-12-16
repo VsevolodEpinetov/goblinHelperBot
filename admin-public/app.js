@@ -1,10 +1,11 @@
 import { classes, confirmDialog, html, icon, patch, searchSelect, themeSwitch, whileBusy } from './ops.js';
 import { ApiError, get, post } from './api.js';
-import { GRANTABLE_ROLES, ROLE_LABELS, ROLE_RANK, TROPHY_TITLES, capital, grantChoices, params, periodLabel, rub, tierLabel } from './format.js';
+import { GRANTABLE_ROLES, ROLE_LABELS, ROLE_RANK, TROPHY_TITLES, capital, grantChoices, params, periodLabel, plural, rub, tierLabel } from './format.js';
 import { COLLAGE_LIMIT, buildCover, coverFromFiles } from './cover.js';
 import { SHARING_SHELL, applyMarks, loadSharing, mountSharing, sharing, snapshotStatus, studioDrawer, toggledPeriodFilter, toggledSources } from './sharing.js';
 import { collectionDrawer, collectionsTable, collectionsView, fromMonthInput } from './collections.js';
 import { queueView } from './queue.js';
+import { chosenWinners, picks, votingView } from './voting.js';
 import { RECHECK_HINT, recheckControl } from './recheck.js';
 import { chatDrawer } from './rosters.js';
 import {
@@ -49,6 +50,7 @@ const SECTIONS = [
       { key: 'sharing', label: 'Шеринг', icon: 'grid-3x3', archive: true },
       { key: 'collections', label: 'Коллекции', icon: 'archive', archive: true },
       { key: 'queue', label: 'Очередь агента', icon: 'hourglass', archive: true },
+      { key: 'voting', label: 'Голосования', icon: 'chart-column', archive: true, polls: true },
     ],
   },
   { title: 'Совет', items: [{ key: 'journal', label: 'Журнал', icon: 'history', archive: true }] },
@@ -58,7 +60,9 @@ const ALL_ITEMS = SECTIONS.flatMap((section) => section.items);
 // Архивариусу открыты только разделы с пометкой archive. Сервер закрывает остальное сам,
 // здесь мы лишь не показываем то, что всё равно не откроется.
 const isCouncil = () => state.me?.access === 'council';
-const visible = (item) => isCouncil() || Boolean(item.archive);
+// Ведущему опросов без других ролей открыта одна вкладка — «Голосования».
+const visible = (item) =>
+  isCouncil() || (state.me?.access === 'polls' ? Boolean(item.polls) : Boolean(item.archive));
 
 const shell = document.getElementById('shell');
 const nav = document.getElementById('nav');
@@ -170,6 +174,7 @@ function listPath(tab) {
   if (tab === 'months') return '/api/months';
   if (tab === 'releases') return '/api/releases';
   if (tab === 'queue') return '/api/queue';
+  if (tab === 'voting') return `/api/voting?period=${query.get('month') ?? state.me.period}`;
   if (tab === 'collections') return '/api/collections';
   if (tab === 'journal') {
     const kind = query.get('kind');
@@ -204,6 +209,7 @@ function navigate(changes, { replace = false } = {}) {
 function currentTab() {
   const tab = params().get('tab');
   if (ALL_ITEMS.some((item) => item.key === tab && visible(item))) return tab;
+  if (state.me?.access === 'polls') return 'voting';
   return isCouncil() ? 'desk' : 'releases';
 }
 
@@ -270,6 +276,7 @@ function bodyMarkup(tab, data) {
   if (tab === 'months') return monthsView(data);
   if (tab === 'releases') return releasesView(data);
   if (tab === 'queue') return queueView(data);
+  if (tab === 'voting') return votingView(data, { runsPolls: Boolean(state.me.runsPolls) });
   if (tab === 'collections') return collectionsView(data);
   if (tab === 'journal') return journalView({ items: data.items, more: data.items.length >= 100 && !data.exhausted, council: isCouncil() });
   return '';
@@ -308,6 +315,8 @@ function renderSharing() {
 
 function renderBody(tab) {
   if (tab === 'sharing') return renderSharing();
+  // Голосованию нужен снимок шеринга для сверки имён: догружаем его и перерисовываем.
+  if (tab === 'voting' && sharing.status === 'idle') loadSharing().catch(() => undefined).finally(() => { renderedBodyKey = null; render(); });
   const path = listPath(tab);
   const data = read(path);
   const failure = failures.get(path);
@@ -869,6 +878,81 @@ async function loadMoreJournal(button) {
  */
 const closedDrawer = () => (currentTab() === 'releases' ? { id: null, sub: null } : { id: null, sub: null, month: null });
 
+// --- голосования ---------------------------------------------------------------
+
+const votingPeriod = () => params().get('month') ?? state.me.period;
+const votingPath = () => `/api/voting?period=${votingPeriod()}`;
+
+async function votingClick(target) {
+  const period = votingPeriod();
+  const step = target.closest('[data-voting]');
+  if (step?.dataset.voting === 'launch') {
+    const data = cache.get(votingPath());
+    const count = data?.candidates.length ?? 0;
+    const agreed = await confirmDialog({
+      text: `Разослать опросы за ${periodLabel(period)} в общий чат? Кандидатов ${count}, опросов будет ${Math.ceil(count / 9)}. Отменить рассылку нельзя. После запуска «+» в чате копит кандидатов уже на следующее голосование.`,
+      confirmLabel: 'Разослать',
+      cancelLabel: 'Отмена',
+    });
+    if (agreed) await mutate(step, '/api/voting/launch', { period }, 'Опросы разосланы в общий чат');
+    return;
+  }
+  if (step?.dataset.voting === 'close') {
+    const agreed = await confirmDialog({
+      text: 'Закрыть голосование? Опросы в чате остановятся, голосовать дальше будет нельзя. Итоги и галочки по правилу появятся сразу.',
+      confirmLabel: 'Закрыть',
+      cancelLabel: 'Отмена',
+    });
+    if (agreed) await mutate(step, '/api/voting/close', { period }, 'Голосование закрыто, итоги посчитаны');
+    return;
+  }
+  if (step?.dataset.voting === 'approve') {
+    const winners = chosenWinners();
+    const agreed = await confirmDialog({
+      text: `Утвердить итоги? В план на ${periodLabel(period)} уйдут ${plural(winners.length, ['студия', 'студии', 'студий'])}, агент начнёт искать их в источниках в ближайший прогон.`,
+      confirmLabel: 'Утвердить',
+      cancelLabel: 'Отмена',
+    });
+    if (agreed) {
+      await mutate(step, '/api/voting/approve', { period, winners }, `Итоги утверждены: в плане ${plural(winners.length, ['студия', 'студии', 'студий'])}`);
+      picks.period = null;
+    }
+    return;
+  }
+  const remove = target.closest('[data-voting-remove]');
+  if (remove) return mutate(remove, '/api/voting/candidate', { period, name: remove.dataset.votingRemove, on: false }, 'Кандидат убран');
+  const pick = target.closest('[data-voting-pick]');
+  if (pick) {
+    const entry = picks.chosen.get(pick.dataset.votingPick);
+    if (entry) entry.on = !entry.on;
+    renderedBodyKey = null;
+    return render();
+  }
+  const planRemove = target.closest('[data-plan-remove]');
+  if (planRemove) {
+    const agreed = await confirmDialog({ text: `Убрать ${planRemove.dataset.planName} из плана на ${periodLabel(period)}? Агент перестанет искать эту студию.`, confirmLabel: 'Убрать', cancelLabel: 'Отмена' });
+    if (agreed) await mutate(planRemove, '/api/plan/remove', { id: Number(planRemove.dataset.planRemove) }, 'Убрано из плана');
+    return;
+  }
+  const flawed = target.closest('[data-plan-flawed]');
+  if (flawed) return mutate(flawed, '/api/plan/update', { id: Number(flawed.dataset.planFlawed), status: 'flawed' }, 'Отмечено: залит с косяками');
+  const fixed = target.closest('[data-plan-fixed]');
+  if (fixed) return mutate(fixed, '/api/plan/update', { id: Number(fixed.dataset.planFixed), status: 'uploaded' }, 'Отмечено: исправлено');
+}
+
+document.addEventListener('submit', (event) => {
+  const form = event.target.closest?.('[data-voting-form]');
+  if (!form) return;
+  event.preventDefault();
+  const button = form.querySelector('button');
+  const field = form.querySelector('input');
+  const value = field.value.trim();
+  if (!value) return;
+  const period = votingPeriod();
+  if (form.dataset.votingForm === 'candidate') mutate(button, '/api/voting/candidate', { period, name: value, on: true }, `Добавлено в кандидаты: ${value}`);
+  else mutate(button, '/api/plan/add', { period, studio: value }, `Добавлено в план: ${value}`);
+});
+
 // --- события ----------------------------------------------------------------
 
 const JOURNAL_TABS = { member: 'members', month: 'months', release: 'releases', collection: 'collections' };
@@ -876,6 +960,7 @@ const JOURNAL_TABS = { member: 'members', month: 'months', release: 'releases', 
 document.addEventListener('click', async (event) => {
   const target = event.target;
   if (!(target instanceof Element)) return;
+  if (target.closest('[data-voting], [data-voting-remove], [data-voting-pick], [data-plan-remove], [data-plan-flawed], [data-plan-fixed]')) return votingClick(target);
   const tabLink = target.closest('[data-tab], [data-tab-link]');
   if (tabLink && !event.metaKey && !event.ctrlKey) {
     event.preventDefault();
@@ -977,6 +1062,11 @@ document.addEventListener('click', async (event) => {
 });
 
 document.addEventListener('input', (event) => {
+  if (event.target.dataset?.votingAs) {
+    const entry = picks.chosen.get(event.target.dataset.votingAs);
+    if (entry) entry.as = event.target.value;
+    return;
+  }
   if (event.target.id === 'scroll-amount') {
     state.grant.scrollAmount = event.target.value;
     return;
@@ -1018,6 +1108,13 @@ document.addEventListener('input', (event) => {
 });
 
 document.addEventListener('change', (event) => {
+  if (event.target.id === 'voting-month' && /^\d{4}-\d{2}$/.test(event.target.value)) {
+    picks.period = null;
+    return navigate({ month: event.target.value.replace('-', '_') }, { replace: true });
+  }
+  if (event.target.dataset?.planResponsible) {
+    return mutate(null, '/api/plan/update', { id: Number(event.target.dataset.planResponsible), responsible: event.target.value }, 'Ответственный сохранён');
+  }
   if (event.target.id === 'cover-file') pickCoverFile(event.target);
   const numberField = { 'collection-price': 'priceStars', 'collection-price-rub': 'priceRub', 'collection-seats': 'seatLimit' }[event.target.id];
   if (numberField) {

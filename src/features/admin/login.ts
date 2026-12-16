@@ -12,7 +12,7 @@ import { logger } from '../../core/observability';
  * /login в личке — ссылка входа в админку совета. Кто не в совете, получает
  * тишину, как на любую незнакомую команду: иначе по ответу видно состав совета.
  * Адрес админки берётся из ADMIN_URL; без него ссылку собрать не из чего.
- * Архивариус получает адрес двери за Cloudflare Access (ADMIN_PUBLIC_URL), если она заведена:
+ * Архивариус и ведущий опросов получают адрес двери за Cloudflare Access (ADMIN_PUBLIC_URL), если она заведена:
  * до адреса совета за VPN ему не дойти.
  */
 export async function handleLogin(
@@ -23,7 +23,7 @@ export async function handleLogin(
   const roles: string[] = ctx.state.roles ?? [];
   const access = accessFor(roles);
   if (!access) return;
-  const adminUrl = access === 'archive' && urls.archive ? urls.archive : urls.council;
+  const adminUrl = access !== 'council' && urls.archive ? urls.archive : urls.council;
   if (!adminUrl) {
     logger.warn({ userId: ctx.from.id }, 'admin: /login без ADMIN_URL');
     await ctx.reply('Адрес админки не настроен — нужен ADMIN_URL в окружении бота.');

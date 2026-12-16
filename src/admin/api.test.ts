@@ -61,6 +61,21 @@ vi.mock('./sharing-marks', () => ({
   MARK_TIERS: ['regular', 'plus', 'collection'],
   MARK_SOURCES: ['k2m', 'mpe', 'sop', 'bunker'],
 }));
+vi.mock('./voting', () => ({
+  readVoting: async () => ({ round: null }),
+  addCandidate: async () => ({}),
+  removeCandidate: async () => ({}),
+  launchRound: async () => ({}),
+  closeRound: async () => ({}),
+  approveRound: async () => ({}),
+}));
+vi.mock('./month-plan', () => ({
+  PLAN_STATUSES: ['planned', 'waiting', 'available', 'uploaded', 'flawed', 'missing'],
+  readPlan: async () => ({ rows: [] }),
+  addPlanRow: async () => ({}),
+  removePlanRow: async () => ({}),
+  updatePlanRow: async () => ({}),
+}));
 vi.mock('./release-cover', () => ({
   readReleaseMedia: async () => ({ body: Buffer.from('x'), contentType: 'image/jpeg' }),
   replaceCoverWithUpload: async () => ({ post: 'none', reason: null }),
@@ -78,6 +93,21 @@ import type * as Auth from './auth';
 import { HttpError, type RequestContext } from './http';
 
 const routes = buildRoutes();
+
+/** Голосования и план месяца: всё, что открыто ведущему опросов без других ролей. */
+const VOTING_ROUTES = [
+  'GET /api/me',
+  'GET /api/voting',
+  'POST /api/voting/candidate',
+  'POST /api/voting/launch',
+  'POST /api/voting/close',
+  'POST /api/voting/approve',
+  'GET /api/plan',
+  'POST /api/plan/add',
+  'POST /api/plan/remove',
+  'POST /api/plan/update',
+];
+const POLL_ACTIONS = VOTING_ROUTES.filter((route) => route.startsWith('POST /api/voting/'));
 
 /** Всё, что открыто архивариусу. Любой другой маршрут обязан отвечать ему «нет такого адреса». */
 const ARCHIVE_ROUTES = new Set([
@@ -103,6 +133,7 @@ const ARCHIVE_ROUTES = new Set([
   'GET /api/journal',
   'GET /api/queue',
   'POST /api/recheck',
+  ...VOTING_ROUTES,
 ]);
 const SESSION_ROUTES = new Set(['POST /api/session', 'POST /api/logout']);
 
@@ -153,6 +184,41 @@ describe('уровни доступа', () => {
     expect(accessFor(['archivist'])).toBe('archive');
     expect(accessFor(['super', 'archivist'])).toBe('council');
     expect(accessFor(['admin', 'adminPlus', 'goblin'])).toBeNull();
+    expect(accessFor(['adminPolls'])).toBe('polls');
+  });
+});
+
+describe('ведущий опросов', () => {
+  beforeEach(() => {
+    roles.current = ['adminPolls'];
+  });
+
+  it.each(
+    Object.keys(routes).filter(
+      (route) => !VOTING_ROUTES.includes(route) && !SESSION_ROUTES.has(route),
+    ),
+  )('%s ему закрыт', async (route) => {
+    expect(await failure(call(route))).toMatchObject({ status: 404, code: 'not_found' });
+  });
+
+  it.each(POLL_ACTIONS)('%s ему открыт', async (route) => {
+    expect(
+      await failure(call(route, { body: { period: '2026_12', name: 'X', on: true, winners: [] } })),
+    ).toBeNull();
+  });
+
+  it('ходит через дверь за Cloudflare', async () => {
+    expect(
+      await failure(call('GET /api/voting', { query: 'period=2026_12', door: 'public' })),
+    ).toBeNull();
+  });
+
+  it.each(POLL_ACTIONS)('%s без роли adminPolls запрещён даже совету', async (route) => {
+    roles.current = ['super'];
+    const err = await failure(
+      call(route, { body: { period: '2026_12', name: 'X', on: true, winners: [] } }),
+    );
+    expect(err).toMatchObject({ status: 403, code: 'polls_only' });
   });
 });
 
@@ -225,7 +291,7 @@ describe('архивариус', () => {
     };
     expect(listAudit).toHaveBeenCalledWith(
       expect.objectContaining({
-        kinds: ['releases', 'sharing', 'collections'],
+        kinds: ['releases', 'sharing', 'collections', 'voting'],
         exceptActions: ['collection.guest_add', 'collection.guest_remove'],
       }),
     );
