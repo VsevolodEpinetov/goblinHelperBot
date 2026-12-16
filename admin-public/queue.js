@@ -115,9 +115,37 @@ function statsBlock(data) {
       : ''}`;
 }
 
+const RECHECK_STATE = (recheck) =>
+  !recheck.doneAt
+    ? recheck.takenAt
+      ? html`<span class="ops-status warn">${icon('hourglass')}проверяет</span>`
+      : html`<span class="ops-status">${icon('clock')}ждёт агента</span>`
+    : recheck.ok
+      ? html`<span class="ops-status ok">${icon('check')}готово</span>`
+      : html`<span class="ops-status danger">${icon('circle-alert')}не вышло</span>`;
+
+/** Просьбы «перепроверь сейчас»: показываем, только пока свежие — за последние сутки. */
+function rechecksBlock(data) {
+  const fresh = (data.rechecks ?? []).filter((recheck) => Date.now() - Date.parse(recheck.requestedAt) < 86400_000);
+  if (!fresh.length) return '';
+  return html`<h3 class="section-title">Перепроверки</h3>
+    <div class="ops-table cols-queue-rechecks">
+      <div class="ops-tr ops-thead"><span>Что</span><span>Попросили</span><span>Итог</span></div>
+      ${fresh.map(
+        (recheck) => html`<div class="ops-tr middle">
+          <div class="ops-cell"><div class="strong ops-ellipsis">${recheck.kind === 'releases' ? `Каналы месяца: ${periodLabel(recheck.subject)}` : `Коллекция ${recheck.label}`}</div>
+            ${recheck.note ? html`<div class="ops-sub ops-ellipsis" title="${recheck.note}">${recheck.note}</div>` : ''}</div>
+          <span class="num t3">${clock(recheck.requestedAt)}</span>
+          <span>${RECHECK_STATE(recheck)}</span>
+        </div>`,
+      )}
+    </div>`;
+}
+
 export function queueView(data) {
   return html`<div class="queue-page stack">
     ${currentBlock(data)}
+    ${rechecksBlock(data)}
     ${itemsBlock(data)}
     ${statsBlock(data)}
   </div>`;

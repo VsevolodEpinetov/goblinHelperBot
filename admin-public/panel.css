@@ -749,6 +749,12 @@ label.ops-btn {
 .cols-queue-stats {
   --cols: minmax(140px, 1fr) 80px 110px minmax(160px, 1.2fr) 110px;
 }
+.cols-queue-rechecks {
+  --cols: minmax(200px, 1fr) 110px 150px;
+}
+.release-recheck {
+  margin-left: auto;
+}
 .cols-queue-sources {
   --cols: minmax(120px, 1fr) 110px 100px 110px 110px;
 }

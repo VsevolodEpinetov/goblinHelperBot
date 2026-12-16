@@ -5,6 +5,7 @@ import { COLLAGE_LIMIT, buildCover, toJpeg } from './cover.js';
 import { SHARING_SHELL, applyMarks, loadSharing, mountSharing, sharing, snapshotStatus, studioDrawer, toggledSources } from './sharing.js';
 import { collectionDrawer, collectionsTable, collectionsView } from './collections.js';
 import { queueView } from './queue.js';
+import { RECHECK_HINT, recheckControl } from './recheck.js';
 import { chatDrawer } from './rosters.js';
 import {
   applicationDrawer,
@@ -327,6 +328,15 @@ function renderBody(tab) {
   if (tab === 'releases' && data.items.length) {
     patch(document.getElementById('releases-table'), releasesTable(data, state.releaseMonths));
     mountReleaseMonth(data);
+    const recheckPeriod = query.get('month') || data.items[0].period;
+    patch(
+      body.querySelector('[data-slot="release-recheck"]'),
+      recheckControl({
+        recheck: (data.rechecks ?? []).find((recheck) => recheck.subject === recheckPeriod) ?? null,
+        action: 'recheck-releases',
+        label: `Перечитать: ${periodLabel(recheckPeriod)}`,
+      }),
+    );
     for (const button of body.querySelectorAll('[data-release-tier]')) button.setAttribute('aria-pressed', String(button.dataset.releaseTier === (query.get('tier') ?? 'all')));
   }
   if (tab === 'collections') {
@@ -628,6 +638,12 @@ async function runAction(button) {
     if (on && !(await confirmDialog({ text: `Собрать коллекцию «${item.studio}» агентом? Он заведёт новый канал и скопирует туда релизы студии из логова.`, confirmLabel: 'Собрать', cancelLabel: 'Отмена' }))) return;
     return mutate(button, '/api/collection/build', { id: item.id, on }, on ? 'Сборка в очереди: агент возьмёт её в ближайший час' : 'Просьба о сборке снята');
   }
+  if (action === 'recheck-releases') {
+    const period = params().get('month') || cache.get('/api/releases')?.items[0]?.period;
+    if (period) return mutate(button, '/api/recheck', { kind: 'releases', period }, RECHECK_HINT);
+    return;
+  }
+  if (action === 'recheck-collection') return mutate(button, '/api/recheck', { kind: 'collection', id: openItem('collections').id }, RECHECK_HINT);
   if (action === 'collection-fill-all') {
     const item = openItem('collections');
     const periods = item.months.filter((month) => month.lair && !month.late && !month.packs.length && (!month.fill || month.fill.status === 'failed')).map((month) => month.period);

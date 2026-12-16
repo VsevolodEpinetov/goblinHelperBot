@@ -695,6 +695,7 @@ export function releasesView(data) {
         <div class="ops-seg" role="group" aria-label="Куда идёт релиз">
           ${RELEASE_TIERS.map(([value, label]) => html`<button type="button" data-release-tier="${value}" aria-pressed="${String((params().get('tier') ?? 'all') === value)}">${label}</button>`)}
         </div>
+        <div class="ops-row release-recheck" data-slot="release-recheck"></div>
       </div>
     </div>
     <div id="releases-table"></div>`;
@@ -882,6 +883,8 @@ export function journalAction(entry) {
     'collection.fill_failed': 'Не смог доложить месяц',
     'collection.skip': 'Отметил: релиза не было',
     'collection.skip_cancel': 'Снял пометку «релиза не было»',
+    'collection.recheck': 'Попросил перепроверить канал коллекции',
+    'release.recheck': 'Попросил перечитать каналы месяца',
     'access.login': 'Вошёл в админку',
   };
   return labels[entry.action] ?? entry.action;
@@ -924,6 +927,8 @@ export function journalDetail(entry) {
     case 'collection.filled':
     case 'collection.fill_failed':
       return `${capital(periodLabel(detail.period))}${detail.note ? ` · ${detail.note}` : ''}`;
+    case 'release.recheck':
+      return capital(periodLabel(detail.period));
     case 'collection.built':
       return `месяцев в очереди: ${detail.months}`;
     case 'release.cover':

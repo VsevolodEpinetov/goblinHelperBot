@@ -3,6 +3,7 @@ import { z } from 'zod';
 import { db } from '../db/client';
 
 import { STEP_KINDS } from './agent-queue';
+import { countFreeRechecks, finishRecheck, takeRechecks } from './agent-requests';
 
 /**
  * Вход агента в журнал шагов: события построчно в JSON, пачкой со стандартного ввода.
@@ -10,6 +11,9 @@ import { STEP_KINDS } from './agent-queue';
  *   ssh <сервер> 'docker exec -i <контейнер> node dist/admin/agent-cli.js --events' < steps.jsonl
  *
  * Повторно присланное событие пропускается по id. Старше девяноста дней — стираются.
+ *
+ * Просьбы «перепроверь сейчас»: --rechecks-count (сколько свободных), --rechecks-take
+ * (забрать, JSON) и --rechecks-done (отчёт пачкой JSON со стандартного ввода).
  */
 
 const PERIOD = z.string().regex(/^\d{4}_(0[1-9]|1[0-2])$/);
@@ -101,8 +105,20 @@ function readStdin(): Promise<string> {
   });
 }
 
+const RecheckDone = z.array(
+  z.object({ id: z.number().int().positive(), ok: z.boolean(), note: z.string().nullish() }),
+);
+
 async function main(): Promise<string> {
-  if (!process.argv.includes('--events')) throw new Error('нужен режим: --events');
+  if (process.argv.includes('--rechecks-count')) return String(await countFreeRechecks());
+  if (process.argv.includes('--rechecks-take')) return JSON.stringify(await takeRechecks());
+  if (process.argv.includes('--rechecks-done')) {
+    const done = RecheckDone.parse(JSON.parse(await readStdin()));
+    for (const entry of done)
+      await finishRecheck({ id: entry.id, ok: entry.ok, note: entry.note ?? null });
+    return `rechecks: closed ${done.length}`;
+  }
+  if (!process.argv.includes('--events')) throw new Error('нужен режим: --events или --rechecks-*');
   const lines = (await readStdin()).split('\n').filter((line) => line.trim());
   const result = await recordEvents(lines);
   return `events: saved ${result.saved}, skipped ${result.skipped}`;

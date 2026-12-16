@@ -15,6 +15,7 @@ import {
   setRole,
 } from './actions';
 import { readAgentQueue } from './agent-queue';
+import { latestRechecks, recentRechecks, requestRecheck } from './agent-requests';
 import {
   accessFor,
   consumeLoginToken,
@@ -427,9 +428,47 @@ export function buildRoutes(): Record<string, Handler> {
       };
     }),
 
-    'GET /api/releases': archive(async () => ({ body: { items: await listReleases() } })),
+    'GET /api/releases': archive(async () => {
+      const [items, rechecks] = await Promise.all([listReleases(), latestRechecks('releases')]);
+      return { body: { items, rechecks } };
+    }),
 
-    'GET /api/queue': archive(async () => ({ body: await readAgentQueue() })),
+    'GET /api/queue': archive(async () => {
+      const [queue, rechecks] = await Promise.all([readAgentQueue(), recentRechecks()]);
+      return { body: { ...queue, rechecks } };
+    }),
+
+    'POST /api/recheck': archive(async (ctx, viewer) => {
+      const body = parse(
+        z.discriminatedUnion('kind', [
+          z.object({ kind: z.literal('releases'), period: PERIOD }),
+          z.object({ kind: z.literal('collection'), id: z.number().int().positive() }),
+        ]),
+        ctx.body,
+      );
+      if (body.kind === 'releases') {
+        return {
+          body: await requestRecheck({
+            actorId: viewer.userId,
+            kind: 'releases',
+            subject: body.period,
+            label: body.period,
+          }),
+        };
+      }
+      const collection = await readCollection(body.id);
+      if (!collection) throw new HttpError(404, 'not_found', 'Коллекция не найдена');
+      if (!collection.hasChannel)
+        throw new HttpError(409, 'no_channel', 'У коллекции ещё нет канала: перепроверять нечего');
+      return {
+        body: await requestRecheck({
+          actorId: viewer.userId,
+          kind: 'collection',
+          subject: String(collection.id),
+          label: collection.studio,
+        }),
+      };
+    }),
 
     'GET /api/release': archive(async (ctx) => {
       const release = await readRelease(idParam(ctx.url));
@@ -498,7 +537,9 @@ export function buildRoutes(): Record<string, Handler> {
     'GET /api/collection': archive(async (ctx, viewer) => {
       const collection = await readCollection(idParam(ctx.url));
       if (!collection) throw new HttpError(404, 'not_found', 'Коллекция не найдена');
-      return { body: viewer.access === 'council' ? collection : withoutPeople(collection) };
+      const [recheck] = await latestRechecks('collection', String(collection.id));
+      const card = viewer.access === 'council' ? collection : withoutPeople(collection);
+      return { body: { ...card, recheck: recheck ?? null } };
     }),
 
     'POST /api/collection/create': archive(async (ctx, viewer) => {

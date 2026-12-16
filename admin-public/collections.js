@@ -1,7 +1,8 @@
-import { classes, html, icon, raw } from './ops.js';
+import { classes, clock, html, icon, raw } from './ops.js';
 import { capital, params, periodLabel } from './format.js';
 import { mediaSrc } from './cover.js';
 import { rosterPeople, rosterTitle } from './rosters.js';
+import { recheckControl } from './recheck.js';
 
 /** Ручной статус — намерение. Актуальна ли коллекция, админка считает сама: см. completeness. */
 export const COLLECTION_STATUS = {
@@ -263,6 +264,9 @@ export function collectionDrawer(collection, { council }) {
               <dd>${collection.canPost
                 ? html`<span>${ROLE_LABELS[collection.lairRole]}, может пополнять</span>`
                 : html`<span class="ops-status warn">${icon('circle-alert')}${ROLE_LABELS[collection.lairRole]}, писать в канал не может</span>`}</dd>
+              <dt>Проверка канала</dt>
+              <dd><div class="ops-row">${recheckControl({ recheck: collection.recheck, action: 'recheck-collection', label: 'Перепроверить сейчас' })}</div>
+                <div class="ops-hint">Агент сам перечитывает канал раз в час${collection.scannedAt ? `, последний раз в ${clock(collection.scannedAt)}` : ''}. Если релиз выложили руками и он нужен в админке сразу, нажми.</div></dd>
               <dt>Новые релизы</dt>
               <dd><button type="button" class="ops-chip" data-collection-toggle="autoFill" aria-pressed="${String(collection.autoFill)}" ${collection.canPost ? '' : raw('disabled')}>Докладывать сразу</button>
                 <div class="ops-hint">${collection.autoFill ? 'Агент копирует релиз в коллекцию, как только тот выходит в месяце.' : 'Новые релизы появятся здесь как пробелы, докладывать их надо кнопкой.'}</div></dd>`
