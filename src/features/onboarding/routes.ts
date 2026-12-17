@@ -10,6 +10,7 @@ import { getStatusDisplay, isApprovedMember } from '../../shared/user-status';
 import { startCollectionSbp } from '../collections/sbp';
 import { renderKickstarterCard } from '../kickstarters/actions';
 import { renderRaidCard } from '../raids/actions';
+import { startMonthSbp } from '../subscriptions/sbp-start';
 
 import {
   aboutMenu,
@@ -109,6 +110,14 @@ async function handleStartPayload(
   const ksMatch = /^ks_(\d+)$/.exec(payload);
   if (ksMatch) {
     await renderKickstarterCard(ctx, Number(ksMatch[1]));
+    return true;
+  }
+  const monthSbp = /^monsbp_(\d{4}_\d{2})_(regular|plus)$/.exec(payload);
+  if (monthSbp?.[1] && monthSbp[2]) {
+    await startMonthSbp(ctx, {
+      period: monthSbp[1],
+      tier: monthSbp[2] === 'plus' ? 'plus' : 'regular',
+    });
     return true;
   }
   const collectionSbp = /^colsbp_(\d+)$/.exec(payload);

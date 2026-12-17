@@ -428,3 +428,25 @@ body.has-nav .screen { padding-bottom: calc(92px + env(safe-area-inset-bottom, 0
 .collection { width: 100%; text-align: left; color: inherit; font: inherit; cursor: pointer; }
 .collection__title { flex: 1; min-width: 0; }
 .collection__year { margin-top: 6px; padding: 0 2px; font-family: var(--mono); font-size: 11px; letter-spacing: 0.14em; text-transform: uppercase; color: var(--ink-faint); }
+
+/* --- выбор уровня кнопкой; купленный уровень — статус, а не вариант ------ */
+button.pick { display: block; width: 100%; border: 0; text-align: left; color: inherit; font: inherit; }
+.pick--owned .pick__in { background: var(--panel); }
+.pick--owned .pick__name { color: var(--ink-dim); }
+.price__note { font-family: var(--mono); font-size: 10px; letter-spacing: 0.1em; text-transform: uppercase; color: var(--ink-faint); margin-right: 8px; }
+
+/* Печать статуса не растягивается на всю ширину: иначе похожа на пустое поле. */
+.stack > .stencil { align-self: flex-start; }
+.hint--done { color: var(--ink); }
+
+/* --- переход в канал: зелёный, потому что это действие, со стрелкой наружу -- */
+.release__open { display: inline-flex; align-items: center; gap: 6px; border-color: var(--go-deep); color: var(--go); }
+.out-icon { width: 14px; height: 14px; flex: none; fill: none; stroke: currentColor; stroke-width: 2.25; stroke-linecap: round; stroke-linejoin: round; }
+
+/* --- обложка, которая не загрузилась -------------------------------------- */
+.picture--empty { background: linear-gradient(180deg, #2a3329, #141a15); }
+.row__img { width: 100%; height: 100%; object-fit: cover; display: block; }
+
+/* --- каталог коллекций: один список с разделителями, а не стопка рамок ------ */
+.list { border: 1.5px solid var(--line); border-top: 0; background: var(--panel-2); }
+.list > .row { border: 0; border-top: 1.5px solid var(--line); background: transparent; }

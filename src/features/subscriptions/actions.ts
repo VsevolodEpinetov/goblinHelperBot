@@ -1,19 +1,23 @@
 import type { Context, Scenes } from 'telegraf';
 
-import { featureConfig } from '../../core/config';
 import { logger } from '../../core/observability';
 import { ensureApprovedMember } from '../../core/permissions';
 import { router } from '../../core/router';
 import { db } from '../../db/client';
-import { canPayViaSbp } from '../../shared/achievements';
-import { currentPeriod, formatPeriod, isHistoricalPeriod } from '../../shared/period';
-import { getUserAchievements } from '../achievements/service';
-import { SBP_SCENE_ID, sendStarsInvoice, type SbpDraft } from '../payments';
+import { formatPeriod, isHistoricalPeriod } from '../../shared/period';
+import { SBP_SCENE_ID, sendStarsInvoice } from '../payments';
 
-import { basePrice, isTestUser, oldBasePrice, sbpAmountRub, upgradeBaseDelta } from './pricing';
+import { basePrice, isTestUser, oldBasePrice, upgradeBaseDelta } from './pricing';
 import { getSubscriptionStatus } from './repo';
 import { openBuyScreen, openOldArchiveMonth, openOldArchivesList } from './routes';
+import { planMonthSbp, type MonthSbpRefusal } from './sbp-start';
 import { subscriptionsCallback } from './schemas';
+
+const SBP_CALLBACK_REFUSALS: Record<MonthSbpRefusal, string> = {
+  not_allowed: 'СБП тебе пока не открыт — плати звёздами',
+  owned: 'Этот архив у тебя уже есть',
+  not_configured: 'SBP не настроен',
+};
 
 export function registerSubscriptionActions(): void {
   router.on(subscriptionsCallback, async (ctx, payload) => {
@@ -146,37 +150,16 @@ export function registerSubscriptionActions(): void {
       }
       case 'subSbp': {
         if (!(await ensureApprovedMember(ctx as unknown as Context))) break;
-        // The hidden СБП button is not the gate — re-check the achievement here.
-        const achievements = (await getUserAchievements(ctx.from.id)).map((a) => a.type);
-        if (!canPayViaSbp(achievements)) {
-          await ctx.answerCbQuery?.('СБП тебе пока не открыт — плати звёздами', {
-            show_alert: true,
-          });
-          break;
-        }
-        const period = formatPeriod({ year: payload.year, month: payload.month });
-        const sbpStatus = await getSubscriptionStatus(db, ctx.from.id, period);
-        if (sbpStatus.hasPlus || (payload.tier === 'regular' && sbpStatus.hasRegular)) {
-          await ctx.answerCbQuery?.('Этот архив у тебя уже есть', { show_alert: true });
-          break;
-        }
-        const adminChat = featureConfig().adminNotificationsChat;
-        if (!adminChat) {
-          await ctx.answerCbQuery?.('SBP не настроен', { show_alert: true });
-          break;
-        }
-        const kind = period === formatPeriod(currentPeriod()) ? 'sub' : 'old';
-        const draft: SbpDraft = {
-          period,
+        const plan = await planMonthSbp({
+          userId: ctx.from.id,
+          period: formatPeriod({ year: payload.year, month: payload.month }),
           tier: payload.tier,
-          kind,
-          amount: sbpAmountRub({
-            tier: payload.tier,
-            kind,
-            upgrade: payload.tier === 'plus' && sbpStatus.hasRegular,
-          }),
-          adminChatId: adminChat,
-        };
+        });
+        if (!plan.ok) {
+          await ctx.answerCbQuery?.(SBP_CALLBACK_REFUSALS[plan.refusal], { show_alert: true });
+          break;
+        }
+        const draft = plan.draft;
         await ctx.answerCbQuery?.();
         // Drop the buy-screen buttons so they don't stay live behind the scene prompt.
         try {

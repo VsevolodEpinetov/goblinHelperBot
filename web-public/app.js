@@ -86,15 +86,143 @@
       method: init.method || 'GET',
       headers: headers,
       body: init.body ? JSON.stringify(init.body) : undefined,
+    }).catch(function () {
+      throw new Error('network');
     }).then(function (response) {
-      return response.json().then(function (data) {
-        if (!response.ok) throw new Error((data && data.error) || 'ошибка запроса');
+      return response.json().catch(function () { return null; }).then(function (data) {
+        if (!response.ok) throw new Error((data && data.error) || 'internal');
+        if (data === null) throw new Error('internal');
         return data;
       });
     });
   }
 
+  // Коды ошибок сервера — в слова. Код наружу не показываем: человеку он ничего не скажет.
+  var ERRORS = {
+    network: 'Нет связи с логовом. Проверь интернет и попробуй ещё раз.',
+    no_session: 'Сессия истекла. Закрой мини-приложение и открой заново.',
+    init_data_replayed: 'Эта попытка входа уже использована. Закрой логово и открой заново.',
+    locked: 'Откроется после оплаты архива за текущий месяц.',
+    already_owned: 'Это у тебя уже есть.',
+    invoice_failed: 'Telegram не создал окно оплаты. Звёзды не списаны, попробуй через минуту.',
+    no_month: 'Этого месяца уже нет на полке.',
+    no_collection: 'Эта коллекция пропала или скрыта.',
+    no_kickstarter: 'Этого кикстартера больше нет.',
+    not_owned: 'Этот кикстартер не твой: сначала его надо получить.',
+    tier_unavailable: 'Этот уровень для этого месяца не продаётся.',
+    not_approved: 'Совет ещё не допустил тебя.',
+    no_access: 'Доступа в эту коллекцию за тобой нет.',
+    not_for_sale: 'Эта коллекция сейчас не продаётся.',
+    sold_out: 'Места в этой коллекции кончились.',
+    failed: 'Телеграм не ответил. Попробуй ещё раз через минуту.',
+    raid_closed: 'Сбор уже закрыт.',
+    no_raid: 'Этого рейда больше нет.',
+    no_scrolls: 'Свитков в инвентаре не осталось.',
+    too_many: 'Слишком часто. Подожди немного и повтори.',
+  };
+  var ERROR_FALLBACK = 'В логове что-то сломалось. Попробуй позже.';
+
+  function errorText(err) {
+    var code = err && err.message;
+    return (code && ERRORS[code]) || ERROR_FALLBACK;
+  }
+
+  function alertError(err) {
+    if (tg) tg.showAlert(errorText(err));
+  }
+
+  // ---------- кнопки телеграма ------------------------------------------
+  // Назад и главное действие — нативные: «назад» в шапке телеграма ведёт на экран выше,
+  // а не закрывает логово, и кнопка оплаты не уезжает со скроллом.
+
+  function supports(version) {
+    return Boolean(tg && tg.isVersionAtLeast && tg.isVersionAtLeast(version));
+  }
+
+  var backHandler = null;
+  // false — нативной кнопки нет, экран рисует свою.
+  function setBack(handler) {
+    if (!supports('6.1') || !tg.BackButton) return false;
+    if (backHandler) tg.BackButton.offClick(backHandler);
+    backHandler = handler || null;
+    if (backHandler) {
+      tg.BackButton.onClick(backHandler);
+      tg.BackButton.show();
+    } else {
+      tg.BackButton.hide();
+    }
+    return true;
+  }
+
+  var mainHandler = null;
+  function setMain(options) {
+    if (!tg || !tg.MainButton) return false;
+    var main = tg.MainButton;
+    if (mainHandler) main.offClick(mainHandler);
+    mainHandler = null;
+    main.hideProgress();
+    if (!options) {
+      main.hide();
+      return true;
+    }
+    mainHandler = options.onClick;
+    main.setParams({ text: options.text, color: '#9ef01a', text_color: '#0a1003', is_active: true, is_visible: true });
+    main.onClick(mainHandler);
+    return true;
+  }
+
+  function haptic(kind) {
+    if (!supports('6.1') || !tg.HapticFeedback) return;
+    if (kind === 'select') tg.HapticFeedback.selectionChanged();
+    else tg.HapticFeedback.notificationOccurred(kind);
+  }
+
+  // Своя кнопка «назад» — только где телеграм не даёт нативной.
+  function backFallback(label, handler) {
+    return setBack(handler) ? null : el('button', { class: 'btn btn--ghost btn--sm cut-s', text: label, onclick: handler });
+  }
+
+  function goShelf() {
+    state.tab = 'shelf';
+    window.scrollTo(0, 0);
+    draw();
+  }
+
+  // Картинка, которая не загрузилась, становится заглушкой, а не пустой рамкой.
+  function picture(src, className) {
+    if (!src) return el('div', { class: className + ' picture--empty' });
+    var image = el('img', { class: className, src: src, alt: '', loading: 'lazy', draggable: 'false' });
+    image.addEventListener('error', function () {
+      image.replaceWith(el('div', { class: className + ' picture--empty' }));
+    });
+    return image;
+  }
+
+  // Стрелка «уходит наружу»: кнопка ведёт в канал телеграма.
+  function outIcon() {
+    var ns = 'http://www.w3.org/2000/svg';
+    var svg = document.createElementNS(ns, 'svg');
+    svg.setAttribute('viewBox', '0 0 24 24');
+    svg.setAttribute('aria-hidden', 'true');
+    svg.setAttribute('class', 'out-icon');
+    ['M7 7h10v10', 'M7 17 17 7'].forEach(function (d) {
+      var path = document.createElementNS(ns, 'path');
+      path.setAttribute('d', d);
+      svg.appendChild(path);
+    });
+    return svg;
+  }
+
+  function openButton(url) {
+    return el('button', {
+      class: 'btn btn--ghost btn--sm release__open',
+      onclick: function () { openLink(url); },
+    }, [el('span', { text: 'Открыть' }), outIcon()]);
+  }
+
   function show(node) {
+    setMain(null);
+    setBack(null);
     screen.innerHTML = '';
     screen.appendChild(node);
     // Перезапуск появления: класс снимается, браузер пересчитывает раскладку, класс возвращается.
@@ -206,37 +334,70 @@
     state.tab = 'month';
     window.scrollTo(0, 0);
     show(el('div', { class: 'center' }, [el('div', {}, [el('div', { class: 'spinner' })])]));
+    setBack(goShelf);
+    hideNav();
     api('/api/month?period=' + encodeURIComponent(month.period))
-      .then(renderMonth)
+      .then(function (reply) { renderMonth(reply, null); })
       .catch(function (err) {
-        show(message('Не открылось', (err && err.message) || 'месяц не отдался'));
+        show(message('Не открылось', errorText(err), backFallback('« Назад в архивы', goShelf)));
+        setBack(goShelf);
       });
   }
 
-  function renderMonth(month) {
-    var chosen = month.tiers.filter(function (t) { return !t.owned; })[0] || month.tiers[0];
+  function hideNav() {
+    var nav = document.querySelector('.navbar');
+    if (nav) nav.remove();
+    document.body.classList.remove('has-nav');
+  }
+
+  function tierName(tier) {
+    return tier.tier === 'plus' ? 'Расширенный' : 'Обычный';
+  }
+
+  // chosenTier — что выбрал человек; при первом показе — первый не купленный уровень.
+  function renderMonth(month, chosenTier) {
+    var open = month.tiers.filter(function (t) { return !t.owned; });
+    var chosen = open.filter(function (t) { return t.tier === chosenTier; })[0] || open[0] || null;
 
     function tierCard(tier) {
-      var on = tier.tier === chosen.tier;
-      return el('div', { class: 'pick cut-s' + (on ? ' pick--on' : ''), onclick: function () {
-        chosen = tier;
-        renderMonth(month);
-      } }, [
+      // Купленный уровень — статус, а не вариант выбора: без кружка и без нажатия.
+      if (tier.owned) {
+        return el('div', { class: 'pick pick--owned cut-s' }, [
+          el('div', { class: 'pick__in' }, [
+            el('div', { class: 'pick__top' }, [
+              el('div', { class: 'pick__name', text: tierName(tier) }),
+              el('span', { class: 'stencil stencil--own', text: 'твой' }),
+            ]),
+          ].concat(tier.gives.map(function (line) {
+            return el('div', { class: 'pick__prop' }, [el('u', { text: '+' }), el('span', { text: line })]);
+          }))),
+        ]);
+      }
+      var on = chosen && tier.tier === chosen.tier;
+      return el('button', {
+        type: 'button',
+        class: 'pick cut-s' + (on ? ' pick--on' : ''),
+        'aria-pressed': on ? 'true' : 'false',
+        onclick: function () {
+          if (on) return;
+          haptic('select');
+          renderMonth(month, tier.tier);
+        },
+      }, [
         el('div', { class: 'pick__in' }, [
           el('div', { class: 'pick__top' }, [
-            el('div', { class: 'pick__name', text: tier.tier === 'plus' ? 'Расширенный' : 'Обычный' }),
-            tier.owned
-              ? el('span', { class: 'stencil stencil--own', text: 'твой' })
-              : el('div', { class: 'price price--sm' }, [
-                  tier.wasPrice ? el('s', { text: String(tier.wasPrice) }) : null,
-                  document.createTextNode(stars(tier.price)),
-                ]),
+            el('div', { class: 'pick__name', text: tierName(tier) }),
+            el('div', { class: 'price price--sm' }, [
+              tier.upgrade ? el('span', { class: 'price__note', text: 'доплата' }) : null,
+              tier.wasPrice ? el('s', { text: grouped(tier.wasPrice) }) : null,
+              document.createTextNode(stars(tier.price)),
+            ]),
             el('div', { class: 'pick__dot' }),
           ]),
         ].concat(tier.gives.map(function (line) {
           return el('div', { class: 'pick__prop' }, [el('u', { text: '+' }), el('span', { text: line })]);
         })).concat([
-          el('div', { class: 'pick__prop' }, [el('u', { text: '+' }), el('span', { text: tier.xp + ' опыта' })]),
+          el('div', { class: 'pick__prop' }, [el('u', { text: '+' }), el('span', { text: grouped(tier.xp) + ' опыта' })]),
         ])),
       ]);
     }
@@ -256,27 +417,29 @@
 
     month.tiers.forEach(function (tier) { nodes.push(tierCard(tier)); });
 
-    if (!chosen.owned) {
-      nodes.push(el('div', { class: 'total cut-s' }, [
-        el('span', { text: 'к оплате · ' + (chosen.tier === 'plus' ? 'расширенный' : 'обычный') }),
-        el('div', { class: 'price', text: stars(chosen.price) }),
-      ]));
-      nodes.push(el('button', {
-        class: 'btn cut-s',
-        text: 'Взять за звёзды',
-        onclick: function (event) {
-          buyWithStars(event.currentTarget, '/api/buy/month', { period: month.period, tier: chosen.tier });
-        },
-      }));
-      if (month.sbpAvailable) {
+    if (!chosen) {
+      nodes.push(el('div', { class: 'hint', text: 'Оба архива месяца уже у тебя. Брать нечего.' }));
+    } else {
+      var buyText = (chosen.upgrade ? 'Доплатить ' : 'Купить ') + stars(chosen.price);
+      var buy = function (control) {
+        buyWithStars(control, '/api/buy/month', { period: month.period, tier: chosen.tier });
+      };
+      var native = setMain({ text: buyText, onClick: function () { buy(mainControl(buyText)); } });
+      if (!native) {
+        nodes.push(el('button', {
+          class: 'btn cut-s',
+          text: buyText,
+          onclick: function (event) { buy(buttonControl(event.currentTarget)); },
+        }));
+      }
+      if (chosen.sbpUrl) {
         nodes.push(el('button', {
           class: 'btn btn--ghost btn--sm cut-s',
-          text: 'Перевод по СБП',
-          onclick: function () {
-            if (tg) tg.showAlert('Перевод по СБП появится в следующей версии.');
-          },
+          text: 'Перевод по СБП · ' + rubles(chosen.priceRub),
+          onclick: function () { openLink(chosen.sbpUrl); },
         }));
-      } else {
+        nodes.push(el('div', { class: 'hint', text: 'По кнопке откроется бот: он назовёт реквизиты и примет скрин перевода. Совет проверит перевод руками, и доступ откроется.' }));
+      } else if (!month.sbpAvailable) {
         nodes.push(el('div', { class: 'hint', text: 'Перевод по СБП открывает трофей «Знаток людских банков».' }));
       }
     }
@@ -284,15 +447,16 @@
     var inside = releasesPanel(month.releases || []);
     if (inside) nodes.push(inside);
 
-    nodes.push(el('button', {
-      class: 'btn btn--ghost btn--sm cut-s',
-      text: '« Назад в архивы',
-      onclick: function () { state.tab = 'shelf'; window.scrollTo(0, 0); draw(); },
-    }));
+    var back = backFallback('« Назад в архивы', goShelf);
+    if (back) nodes.push(back);
 
+    // show() сбрасывает кнопки телеграма: свои ставим заново после него.
+    var keepScroll = window.scrollY;
     show(el('div', { class: 'stack' }, nodes));
-    var nav = document.querySelector('.navbar');
-    if (nav) nav.remove();
+    if (chosenTier) window.scrollTo(0, keepScroll);
+    setBack(goShelf);
+    if (chosen) setMain({ text: buyText, onClick: function () { buy(mainControl(buyText)); } });
+    hideNav();
   }
 
   // 1 студия, 2 студии, 5 студий.
@@ -361,15 +525,13 @@
     return el('div', { class: 'panel cut' }, [
       el('div', { class: 'panel__in' }, [
         el('div', { class: 'release__head' }, [
-          release.cover ? el('img', { class: 'release__cover', src: release.cover, alt: '', loading: 'lazy' }) : null,
+          picture(release.cover, 'release__cover'),
           el('div', { class: 'release__title' }, [
             el('div', { class: 'row__name', text: release.studio }),
             el('div', { class: 'row__sub', text: [release.pack, release.models > 0 ? count(release.models, MODELS) : null].filter(Boolean).join(' · ') }),
             release.tier === 'plus' ? el('div', { class: 'release__tier', text: 'только в расширенном' }) : null,
           ]),
-          release.url
-            ? el('button', { class: 'btn btn--ghost btn--sm release__open', text: release.tier === 'plus' ? 'В группе' : 'В канале', onclick: function () { if (tg) tg.openTelegramLink(release.url); else window.open(release.url, '_blank'); } })
-            : null,
+          release.url ? openButton(release.url) : null,
         ]),
         release.previews.length
           ? el('div', { class: 'previews' }, release.previews.slice(0, PREVIEWS_SHOWN).map(function (preview, index) {
@@ -422,7 +584,7 @@
         if (state.tab !== 'collections') return;
         var cards = reply.items.map(function (collection) {
           var node = el('button', { class: 'row collection', type: 'button', onclick: function () { openCollection(collection.id); } }, [
-            el('div', { class: 'row__thumb' }, [collection.cover ? el('img', { src: collection.cover, alt: '', loading: 'lazy' }) : el('u')]),
+            el('div', { class: 'row__thumb' }, [collection.cover ? picture(collection.cover, 'row__img') : el('u')]),
             el('div', { class: 'collection__title' }, [
               el('div', { class: 'row__name', text: collection.studio }),
               el('div', { class: 'row__sub', text: [count(collection.releases, RELEASES), collection.years, collection.price ? stars(collection.price) : null, collection.priceRub ? rubles(collection.priceRub) : null].filter(Boolean).join(' · ') }),
@@ -439,10 +601,10 @@
             ? 'Все релизы одной студии в одном канале. Что внутри, видно всем. Где указана цена, доступ можно купить; в остальные впускает совет логова.'
             : 'Коллекций пока нет: совет ещё собирает первые.' }),
         ].concat(cards.length >= SEARCH_FROM ? listSearch(cards, { placeholder: 'Найти студию', empty: 'Такой коллекции нет.' }) : [])
-          .concat(cards.map(function (card) { return card.node; }))));
+          .concat(cards.length ? [el('div', { class: 'list' }, cards.map(function (card) { return card.node; }))] : [])));
       })
       .catch(function (err) {
-        show(message('Не открылось', lockedText(err, 'Коллекции открываются после оплаты текущего месяца.')));
+        show(message('Не открылось', errorText(err)));
       });
   }
 
@@ -450,41 +612,56 @@
     state.tab = 'collection';
     window.scrollTo(0, 0);
     show(el('div', { class: 'center' }, [el('div', {}, [el('div', { class: 'spinner' })])]));
+    setBack(goCollections);
     api('/api/collection?id=' + encodeURIComponent(id))
       .then(renderCollection)
       .catch(function (err) {
-        show(message('Не открылось', (err && err.message) || 'коллекция не отдалась'));
+        show(message('Не открылось', errorText(err), backFallback('« Назад к коллекциям', goCollections)));
+        setBack(goCollections);
       });
     renderNav();
+  }
+
+  function goCollections() {
+    state.tab = 'collections';
+    window.scrollTo(0, 0);
+    draw();
   }
 
   function collectionEntry(entry) {
     return el('div', { class: 'panel cut' }, [
       el('div', { class: 'panel__in' }, [
         el('div', { class: 'release__head' }, [
-          entry.cover ? el('img', { class: 'release__cover', src: entry.cover, alt: '', loading: 'lazy' }) : null,
+          picture(entry.cover, 'release__cover'),
           el('div', { class: 'release__title' }, [
             el('div', { class: 'row__name', text: entry.pack || entry.month || 'Релиз' }),
             entry.pack && entry.month ? el('div', { class: 'row__sub', text: entry.month }) : null,
           ]),
-          entry.url
-            ? el('button', { class: 'btn btn--ghost btn--sm release__open', text: 'В канале', onclick: function () { openLink(entry.url); } })
-            : null,
+          entry.url ? openButton(entry.url) : null,
         ]),
       ]),
     ]);
   }
 
-  var DOOR_ERRORS = {
-    no_access: 'Доступа в эту коллекцию за тобой нет.',
-    not_for_sale: 'Эта коллекция сейчас не продаётся.',
-    sold_out: 'Места в этой коллекции кончились.',
-    failed: 'Телеграм не ответил. Попробуй ещё раз через минуту.',
-  };
-
   function doorError(err) {
-    var code = err && err.message;
-    if (tg) tg.showAlert(DOOR_ERRORS[code] || 'Не получилось: ' + (code || 'ошибка'));
+    alertError(err);
+  }
+
+  // Просьба впустить в закрытую коллекцию: бот отнесёт её в чат совета.
+  function askAccess(button, collection, note) {
+    button.disabled = true;
+    api('/api/collection/ask', { method: 'POST', body: { id: collection.id } })
+      .then(function (reply) {
+        haptic('success');
+        note.textContent = reply.status === 'already' ? 'Ты уже просил: просьба у совета.' : 'Просьба ушла совету.';
+        note.classList.add('hint--done');
+        button.remove();
+      })
+      .catch(function (err) {
+        button.disabled = false;
+        haptic('error');
+        alertError(err);
+      });
   }
 
   // Ключ — одноразовая ссылка-заявка: бот одобрит её только тому, кому выписал.
@@ -562,9 +739,15 @@
         el('div', { class: 'hint', text: 'Все места в этой коллекции заняты. Что внутри, видно ниже.' }),
       ]);
     }
+    var note = el('div', { class: 'hint', text: 'Эту коллекцию не продают: впускает совет. Можно попросить — просьба уйдёт совету. Что внутри, видно ниже.' });
     return el('div', { class: 'stack' }, [
       el('span', { class: 'stencil stencil--lock', text: 'закрытая' }),
-      el('div', { class: 'hint', text: 'Эта коллекция не продаётся: в неё впускает совет логова. Что внутри, видно ниже.' }),
+      note,
+      el('button', {
+        class: 'btn btn--ghost btn--sm cut-s',
+        text: 'Попросить допуск',
+        onclick: function (event) { askAccess(event.currentTarget, collection, note); },
+      }),
     ]);
   }
 
@@ -582,11 +765,7 @@
     });
     var cards = groups.reduce(function (all, group) { return all.concat(group.cards); }, []);
     var nodes = [
-      el('button', {
-        class: 'btn btn--ghost btn--sm cut-s',
-        text: '« Назад к коллекциям',
-        onclick: function () { state.tab = 'collections'; window.scrollTo(0, 0); draw(); },
-      }),
+      backFallback('« Назад к коллекциям', goCollections),
       el('div', { class: 'panel cut' }, [
         el('div', { class: 'panel__in' }, [
           el('div', { class: 'panel__head' }, [
@@ -614,35 +793,51 @@
       group.cards.forEach(function (card) { nodes.push(card.node); });
     });
     show(el('div', { class: 'stack' }, nodes));
+    setBack(goCollections);
+  }
+
+  // Чем показать «занято» на время оплаты: своей кнопкой или нативной главной.
+  function buttonControl(button) {
+    var label = button.textContent;
+    return {
+      busy: function () { button.textContent = 'Открываю оплату…'; button.disabled = true; },
+      idle: function () { button.textContent = label; button.disabled = false; },
+    };
+  }
+
+  function mainControl(label) {
+    return {
+      busy: function () { tg.MainButton.showProgress(false); tg.MainButton.disable(); },
+      idle: function () { tg.MainButton.hideProgress(); tg.MainButton.enable(); tg.MainButton.setText(label); },
+    };
   }
 
   // Покупка: сервер отдаёт ссылку-инвойс, телеграм открывает окно оплаты.
   // Доступ выдаёт бот по successful_payment — поэтому после «paid» перечитываем
   // своё состояние, а не верим клиенту.
-  function buyWithStars(button, path, payload) {
+  function buyWithStars(control, path, payload) {
     if (!tg || !tg.openInvoice) {
       if (tg) tg.showAlert('Оплата звёздами доступна только из телеграма.');
       return;
     }
-    var label = button.textContent;
-    button.textContent = 'Открываю оплату…';
-    button.disabled = true;
+    control.busy();
     api(path, { method: 'POST', body: payload })
       .then(function (reply) {
         tg.openInvoice(reply.url, function (status) {
-          button.textContent = label;
-          button.disabled = false;
+          control.idle();
           if (status === 'paid') {
+            haptic('success');
             reload('Оплата прошла. Открываю логово заново…');
           } else if (status === 'failed') {
+            haptic('error');
             tg.showAlert('Оплата не прошла. Попробуй ещё раз.');
           }
         });
       })
       .catch(function (err) {
-        button.textContent = label;
-        button.disabled = false;
-        tg.showAlert('Не получилось: ' + ((err && err.message) || 'ошибка'));
+        control.idle();
+        haptic('error');
+        alertError(err);
       });
   }
 
@@ -1100,7 +1295,7 @@
         class: 'btn cut-s',
         style: 'margin-top:18px',
         onclick: function () {
-          if (tg) tg.openTelegramLink('https://t.me/GoblinHelperDev_Bot');
+          if (tg && state.me.botUrl) tg.openTelegramLink(state.me.botUrl);
         },
         text: 'Пройти обряд допуска',
       })
@@ -1159,7 +1354,7 @@
       show(el('div', { class: 'stack' }, nodes));
       renderNav();
     }).catch(function (err) {
-      show(message('Сумка не открылась', (err && err.message) || 'ошибка'));
+      show(message('Сумка не открылась', errorText(err)));
       renderNav();
     });
   }
@@ -1219,7 +1414,7 @@
     }).catch(function (err) {
       var text = err && err.message === 'locked'
         ? 'Кикстартеры откроются после оплаты текущего месяца.'
-        : (err && err.message) || 'ошибка';
+        : errorText(err);
       show(el('div', { class: 'stack' }, [message('Кикстартеры', text)]));
       renderNav();
     });
@@ -1253,9 +1448,7 @@
         renderKickstarters();
       })
       .catch(function (err) {
-        tg.showAlert(err && err.message === 'no_scrolls'
-          ? 'Свитков в инвентаре не осталось.'
-          : 'Не получилось: ' + ((err && err.message) || 'ошибка'));
+        alertError(err);
         renderKickstarters();
       });
   }
@@ -1267,12 +1460,15 @@
       api('/api/buy/kickstarter', { method: 'POST', body: { id: ks.id } })
         .then(function (reply) {
           tg.openInvoice(reply.url, function (status) {
-            if (status === 'paid') tg.showAlert('Готово. Файлы придут в личку от бота.');
+            if (status === 'paid') {
+              haptic('success');
+              tg.showAlert('Готово. Файлы придут в личку от бота.');
+            }
             renderKickstarters();
           });
         })
         .catch(function (err) {
-          tg.showAlert('Не получилось: ' + ((err && err.message) || 'ошибка'));
+          alertError(err);
           renderKickstarters();
         });
     });
@@ -1284,7 +1480,7 @@
       if (!ok) return;
       api('/api/kickstarter/files', { method: 'POST', body: { id: ks.id } })
         .then(function (reply) { tg.showAlert(deliveryText(reply, '')); })
-        .catch(function (err) { tg.showAlert('Не получилось: ' + ((err && err.message) || 'ошибка')); });
+        .catch(alertError);
     });
   }
 
@@ -1357,11 +1553,13 @@
           message('Рейдов нет', 'Сейчас никто не собирает. Рейд заводят в боте: «Рейды» → «Собрать».'),
           backButton(),
         ]));
+        setBack(goShelf);
         return renderNav();
       }
       renderRaid(raid);
     }).catch(function (err) {
       show(el('div', { class: 'stack' }, [message('Рейды', lockedText(err, 'Рейды откроются после оплаты текущего месяца.')), backButton()]));
+      setBack(goShelf);
       renderNav();
     });
   }
@@ -1434,6 +1632,7 @@
     }
     nodes.push(backButton());
     show(el('div', { class: 'stack' }, nodes));
+    setBack(goShelf);
     renderNav();
   }
 
@@ -1461,20 +1660,17 @@
       .catch(function (err) {
         button.disabled = false;
         button.textContent = label;
-        if (tg) tg.showAlert(err && err.message === 'raid_closed' ? 'Сбор уже закрыт.' : 'Не получилось: ' + ((err && err.message) || 'ошибка'));
+        alertError(err);
       });
   }
 
+  // Рейды открываются из архивов: «назад» ведёт туда. Ставится после show().
   function backButton() {
-    return el('button', {
-      class: 'btn btn--ghost btn--sm cut-s',
-      text: '« Назад в архивы',
-      onclick: function () { state.tab = 'shelf'; window.scrollTo(0, 0); draw(); },
-    });
+    return backFallback('« Назад в архивы', goShelf);
   }
 
   function lockedText(err, lockedMessage) {
-    return err && err.message === 'locked' ? lockedMessage : (err && err.message) || 'ошибка';
+    return err && err.message === 'locked' ? lockedMessage : errorText(err);
   }
 
   function renderNav() {
@@ -1573,9 +1769,7 @@
       .catch(function (err) {
         show(message(
           'Не пускает',
-          err && err.message === 'init_data_replayed'
-            ? 'Эта попытка входа уже использована. Закрой и открой логово заново.'
-            : 'Логово не открылось: ' + (err && err.message ? err.message : 'неизвестно') + '.'
+          errorText(err)
         ));
       });
   }

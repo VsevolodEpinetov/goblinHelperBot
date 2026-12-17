@@ -1,3 +1,4 @@
+import { featureConfig } from '../core/config';
 import { logger } from '../core/observability';
 import { db } from '../db/client';
 import {
@@ -9,6 +10,7 @@ import {
   seatsLeft,
   type SaleCollection,
 } from '../features/collections/access';
+import { escapeHtml, formatUserDisplay } from '../shared/format';
 
 import { groupMessageUrl, periodTitle } from './data';
 import { createInvoiceLink } from './invoice-link';
@@ -199,17 +201,22 @@ async function botCall<Result>(input: {
 
 let botName: string | null = null;
 
-/** Ссылка в бота на приём скрина перевода: в мини-апке чата нет, скрин принимает бот. */
-async function sbpLink(input: { botToken: string; collectionId: number }): Promise<string | null> {
+/** Ссылка в бота, по желанию с параметром старта. Имя бота узнаётся раз и запоминается. */
+export async function botLink(input: { botToken: string; start?: string }): Promise<string | null> {
   try {
     botName ??= (
       await botCall<{ username: string }>({ botToken: input.botToken, method: 'getMe', body: {} })
     ).username;
-    return `https://t.me/${botName}?start=colsbp_${input.collectionId}`;
+    return `https://t.me/${botName}${input.start ? `?start=${input.start}` : ''}`;
   } catch (err) {
-    logger.warn({ err }, 'collections: имя бота не узнать');
+    logger.warn({ err }, 'web: имя бота не узнать');
     return null;
   }
+}
+
+/** Ссылка в бота на приём скрина перевода: в мини-апке чата нет, скрин принимает бот. */
+function sbpLink(input: { botToken: string; collectionId: number }): Promise<string | null> {
+  return botLink({ botToken: input.botToken, start: `colsbp_${input.collectionId}` });
 }
 
 const DOOR_TTL_MS = 10 * 60 * 1000;
@@ -402,6 +409,64 @@ export async function buyCollection(input: {
     return { status: 'ok', url };
   } catch (err) {
     logger.error({ err, collectionId: standing.collection.id }, 'collections: счёт не выписан');
+    return { status: 'failed' };
+  }
+}
+
+export type AskReply = { status: 'sent' | 'already' | 'no_collection' | 'no_access' | 'failed' };
+
+const ASK_COOLDOWN_MS = 24 * 60 * 60 * 1000;
+/** Кто о чём уже просил: одна просьба в сутки на человека и коллекцию, чтобы совет не засыпало. */
+const askedAt = new Map<string, number>();
+
+/**
+ * Просьба впустить в закрытую коллекцию: уходит в чат совета, доступ выдают в админке.
+ * Только для «closed»: продающуюся покупают, а в «granted» и «member» просить нечего.
+ */
+export async function askCollectionAccess(input: {
+  id: number;
+  userId: number;
+  staff: boolean;
+  sbp: boolean;
+  botToken: string;
+  who: { username?: string | null; firstName?: string | null; lastName?: string | null };
+}): Promise<AskReply> {
+  const standing = await standingOf(input);
+  if (!standing) return { status: 'no_collection' };
+  if (standing.access !== 'closed') return { status: 'no_access' };
+  const key = `${input.userId}|${standing.collection.id}`;
+  const last = askedAt.get(key);
+  if (last && Date.now() - last < ASK_COOLDOWN_MS) return { status: 'already' };
+  const chatId = featureConfig().adminNotificationsChat;
+  if (!chatId) {
+    logger.warn({ collectionId: standing.collection.id }, 'collections: просьбу некуда отнести');
+    return { status: 'failed' };
+  }
+  const shown = escapeHtml(
+    formatUserDisplay({
+      id: input.userId,
+      username: input.who.username ?? null,
+      firstName: input.who.firstName ?? null,
+      lastName: input.who.lastName ?? null,
+    }),
+  );
+  const name = `<a href="tg://user?id=${input.userId}">${shown}</a>`;
+  try {
+    await botCall({
+      botToken: input.botToken,
+      method: 'sendMessage',
+      body: {
+        chat_id: chatId,
+        parse_mode: 'HTML',
+        text:
+          `📜 ${name} просит впустить в закрытую коллекцию «${escapeHtml(standing.collection.studio)}».\n` +
+          'Допуск выдаётся в админке, раздел «Коллекции».',
+      },
+    });
+    askedAt.set(key, Date.now());
+    return { status: 'sent' };
+  } catch (err) {
+    logger.error({ err, collectionId: standing.collection.id }, 'collections: просьба не отнесена');
     return { status: 'failed' };
   }
 }

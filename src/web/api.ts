@@ -11,7 +11,13 @@ import {
   XP_FOR_JOIN,
 } from '../features/raids/service';
 import { chooseScroll, SCROLLS, type ScrollKind } from '../features/scrolls/rewards';
-import { basePrice, isTestUser, oldBasePrice } from '../features/subscriptions/pricing';
+import {
+  basePrice,
+  isTestUser,
+  oldBasePrice,
+  sbpAmountRub,
+  upgradeBaseDelta,
+} from '../features/subscriptions/pricing';
 import { canPayViaSbp } from '../shared/achievements';
 import { TIERS } from '../shared/loyalty-config';
 import { isHistoricalPeriod, parsePeriod } from '../shared/period';
@@ -20,6 +26,8 @@ import { isStaff } from '../shared/user-status';
 
 import { readAvatars } from './avatars';
 import {
+  askCollectionAccess,
+  botLink,
   buyCollection,
   enterCollection,
   listCollectionTiles,
@@ -80,12 +88,14 @@ type MemberGate =
 
 const deny = (reason: string, status = 401): JsonReply => ({ status, body: { error: reason } });
 
+// Сбои телеграма — 503, а не 502: ответ 502 Cloudflare подменяет своей страницей, и клиент
+// не узнаёт, что случилось.
 const DOOR_STATUS: Record<Exclude<DoorReply['status'], 'ok'>, number> = {
   no_collection: 404,
   no_access: 403,
   not_for_sale: 409,
   sold_out: 409,
-  failed: 502,
+  failed: 503,
 };
 
 const doorReply = (reply: DoorReply): JsonReply =>
@@ -125,17 +135,27 @@ export function buildRoutes(botToken: string): Record<string, Handler> {
     tier: Tier;
     goblin: { achievements: string[] };
     userId: number;
+    /** Расширенный поверх своего обычного в текущем месяце: платится только разница, как в боте. */
+    upgrade: boolean;
   }) {
     const today = parsePeriod(currentPeriod());
     const target = parsePeriod(input.period);
     const past = isHistoricalPeriod(target, today);
-    const base = past ? oldBasePrice(input.tier) : basePrice(input.tier);
+    const tierBase = past ? oldBasePrice(input.tier) : basePrice(input.tier);
+    const base = input.upgrade ? upgradeBaseDelta() : tierBase;
     const price = computePrice({
       basePrice: base,
       yearsOfService: input.goblin.achievements.includes('years_of_service'),
       isTestUser: isTestUser(input.userId),
     });
     return { base, final: price.final, discount: price.discountPercent };
+  }
+
+  /** Как в боте: расширение за разницу — только в текущем месяце и только поверх своего обычного. */
+  function isUpgrade(input: { period: string; tier: Tier; owned: readonly Tier[] }): boolean {
+    if (input.tier !== 'plus' || input.owned.includes('plus')) return false;
+    if (!input.owned.includes('regular')) return false;
+    return !isHistoricalPeriod(parsePeriod(input.period), parsePeriod(currentPeriod()));
   }
 
   return {
@@ -189,6 +209,8 @@ export function buildRoutes(botToken: string): Record<string, Handler> {
           username: session.username ?? null,
           approved: goblin.approved,
           paidCurrent: goblin.paidCurrent,
+          // Чужака мини-апка отправляет в бота на обряд: имя бота у стенда и прода разное.
+          botUrl: await botLink({ botToken }),
           rank: {
             tier: goblin.tierName,
             title: goblin.tierTitle,
@@ -249,19 +271,39 @@ export function buildRoutes(botToken: string): Record<string, Handler> {
       if (!month) return { status: 404, body: { error: 'no_month' } };
       if (month.locked) return { status: 403, body: { error: 'locked' } };
 
-      const tiers = month.offered.map((tier) => {
-        const owned = month.owned.includes(tier);
-        const price = priceFor({ period, tier, goblin, userId: session.userId });
-        return {
-          tier,
-          owned,
-          price: price.final,
-          wasPrice: price.discount > 0 ? price.base : null,
-          xp: tier === 'plus' ? 1600 : 600,
-          gives: tier === 'plus' ? ['Оба канала месяца навсегда'] : ['Канал месяца навсегда'],
-          canBuy: !owned && goblin.approved,
-        };
-      });
+      const past = isHistoricalPeriod(parsePeriod(period), parsePeriod(currentPeriod()));
+      // СБП открыт только трофеем — решение Q5.
+      const sbpAvailable = canPayViaSbp(goblin.achievements);
+      const tiers = await Promise.all(
+        month.offered.map(async (tier) => {
+          const owned = month.owned.includes(tier);
+          const upgrade = isUpgrade({ period, tier, owned: month.owned });
+          const price = priceFor({ period, tier, goblin, userId: session.userId, upgrade });
+          const priceRub =
+            sbpAvailable && !owned
+              ? (sbpAmountRub({ tier, kind: past ? 'old' : 'sub', upgrade }) ?? null)
+              : null;
+          return {
+            tier,
+            owned,
+            upgrade,
+            price: price.final,
+            wasPrice: price.discount > 0 ? price.base : null,
+            xp: upgrade ? XP_FOR_UPGRADE : xpForSubscriptionPayment(past ? 'old' : 'sub', tier),
+            gives: upgrade
+              ? ['Второй канал месяца — навсегда']
+              : tier === 'plus'
+                ? ['Оба канала месяца навсегда']
+                : ['Канал месяца навсегда'],
+            canBuy: !owned && goblin.approved,
+            // Скрин перевода принимает бот: в мини-апке чата нет.
+            priceRub,
+            sbpUrl: priceRub
+              ? await botLink({ botToken, start: `monsbp_${period}_${tier}` })
+              : null,
+          };
+        }),
+      );
 
       return {
         body: {
@@ -269,8 +311,7 @@ export function buildRoutes(botToken: string): Record<string, Handler> {
           title: month.title,
           isCurrent: month.isCurrent,
           tiers,
-          // СБП открыт только трофеем — решение Q5.
-          sbpAvailable: goblin.achievements.includes('sbp_payment'),
+          sbpAvailable,
           // Что внутри месяца видно и до покупки: это и есть витрина. Ссылка на пост —
           // только купившему: остальных канал всё равно не пустит.
           releases: await readMonthReleases({ period: month.period, owned: month.owned }),
@@ -299,6 +340,7 @@ export function buildRoutes(botToken: string): Record<string, Handler> {
             tier,
             goblin,
             userId: session.userId,
+            upgrade: isUpgrade({ period: month.period, tier, owned: month.owned }),
           });
           return {
             tier,
@@ -456,6 +498,27 @@ export function buildRoutes(botToken: string): Record<string, Handler> {
       );
     },
 
+    /** Попросить совет впустить в закрытую коллекцию. */
+    'POST /api/collection/ask': async ({ bearer, body }) => {
+      const gate = await withMember(bearer);
+      if (!gate.ok) return gate.reply;
+      const id = readId(body);
+      if (!id) return deny('bad_request', 400);
+      const reply = await askCollectionAccess({
+        id,
+        userId: gate.session.userId,
+        staff: gate.staff,
+        sbp: gate.sbp,
+        botToken,
+        who: { username: gate.session.username, firstName: gate.session.firstName },
+      });
+      if (reply.status === 'sent' || reply.status === 'already') return { body: reply };
+      return deny(
+        reply.status,
+        reply.status === 'failed' ? 503 : reply.status === 'no_collection' ? 404 : 403,
+      );
+    },
+
     'GET /api/kickstarters': async ({ bearer }) => {
       const found = await withGoblin(bearer);
       if (!found) return deny('no_session');
@@ -512,26 +575,33 @@ export function buildRoutes(botToken: string): Record<string, Handler> {
 
       const today = parsePeriod(currentPeriod());
       const past = isHistoricalPeriod(parsePeriod(period), today);
-      const price = priceFor({ period, tier, goblin, userId: session.userId });
+      const upgrade = isUpgrade({ period, tier, owned: month.owned });
+      const price = priceFor({ period, tier, goblin, userId: session.userId, upgrade });
       const tierWord = tier === 'plus' ? 'расширенный' : 'обычный';
 
       try {
         const url = await createInvoiceLink({
           botToken,
-          // Тип платежа тот же, что у бота: прошлый месяц — 'old', текущий — 'sub'.
-          payload: past
-            ? { t: 'old', userId: session.userId, period, tier }
-            : { t: 'sub', userId: session.userId, period, tier },
+          // Тип платежа тот же, что у бота: прошлый месяц — 'old', текущий — 'sub',
+          // расширение поверх своего обычного — 'upgrade' (оплачивается разница).
+          payload: upgrade
+            ? { t: 'upgrade', userId: session.userId, period }
+            : past
+              ? { t: 'old', userId: session.userId, period, tier }
+              : { t: 'sub', userId: session.userId, period, tier },
           priceStars: price.final,
-          title: `${periodTitle(period)} · ${tierWord}`,
-          description:
-            tier === 'plus'
+          title: upgrade
+            ? `${periodTitle(period)} · расширение`
+            : `${periodTitle(period)} · ${tierWord}`,
+          description: upgrade
+            ? 'Второй канал месяца поверх обычного. Доступ навсегда.'
+            : tier === 'plus'
               ? 'Оба канала месяца. Доступ навсегда.'
               : 'Канал месяца. Доступ навсегда.',
         });
         return { body: { url } };
       } catch {
-        return { status: 502, body: { error: 'invoice_failed' } };
+        return { status: 503, body: { error: 'invoice_failed' } };
       }
     },
 
@@ -562,7 +632,7 @@ export function buildRoutes(botToken: string): Record<string, Handler> {
         });
         return { body: { url } };
       } catch {
-        return { status: 502, body: { error: 'invoice_failed' } };
+        return { status: 503, body: { error: 'invoice_failed' } };
       }
     },
 
