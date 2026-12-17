@@ -1,9 +1,48 @@
-import { classes, confirmDialog, html, icon, patch, searchSelect, themeSwitch, whileBusy } from './ops.js';
+import {
+  classes,
+  confirmDialog,
+  html,
+  icon,
+  patch,
+  searchSelect,
+  themeSwitch,
+  whileBusy,
+} from './ops.js';
 import { ApiError, get, post } from './api.js';
-import { GRANTABLE_ROLES, ROLE_LABELS, ROLE_RANK, TROPHY_TITLES, capital, grantChoices, params, periodLabel, plural, rub, tierLabel } from './format.js';
+import {
+  GRANTABLE_ROLES,
+  ROLE_LABELS,
+  ROLE_RANK,
+  TROPHY_TITLES,
+  capital,
+  grantChoices,
+  params,
+  periodLabel,
+  plural,
+  rub,
+  tierLabel,
+} from './format.js';
 import { COLLAGE_LIMIT, buildCover, coverFromFiles } from './cover.js';
-import { SHARING_SHELL, applyMarks, loadSharing, mountSharing, sharing, snapshotStatus, studioDrawer, toggledPeriodFilter, toggledSources } from './sharing.js';
-import { collectionDrawer, collectionsTable, collectionsView, fromMonthInput } from './collections.js';
+import {
+  SHARING_SHELL,
+  applyMarks,
+  chooseSource,
+  draftSource,
+  loadSharing,
+  mountSharing,
+  setDrawerView,
+  sharing,
+  snapshotStatus,
+  studioDrawer,
+  toggledPeriodFilter,
+  toggledSources,
+} from './sharing.js';
+import {
+  collectionDrawer,
+  collectionsTable,
+  collectionsView,
+  fromMonthInput,
+} from './collections.js';
 import { queueView } from './queue.js';
 import { chosenWinners, picks, votingView } from './voting.js';
 import { RECHECK_HINT, recheckControl } from './recheck.js';
@@ -34,8 +73,20 @@ const SECTIONS = [
     title: 'Ждёт решения',
     items: [
       { key: 'desk', label: 'Сводка', icon: 'layout-dashboard' },
-      { key: 'applications', label: 'Заявки', icon: 'scroll-text', count: (counts) => counts.applications, attn: true },
-      { key: 'sbp', label: 'Оплаты СБП', icon: 'banknote', count: (counts) => counts.sbp, attn: true },
+      {
+        key: 'applications',
+        label: 'Заявки',
+        icon: 'scroll-text',
+        count: (counts) => counts.applications,
+        attn: true,
+      },
+      {
+        key: 'sbp',
+        label: 'Оплаты СБП',
+        icon: 'banknote',
+        count: (counts) => counts.sbp,
+        attn: true,
+      },
     ],
   },
   {
@@ -45,7 +96,13 @@ const SECTIONS = [
   {
     title: 'Логово',
     items: [
-      { key: 'months', label: 'Месяцы и чаты', icon: 'calendar', count: (counts) => counts.months, attn: true },
+      {
+        key: 'months',
+        label: 'Месяцы и чаты',
+        icon: 'calendar',
+        count: (counts) => counts.months,
+        attn: true,
+      },
       { key: 'releases', label: 'Релизы', icon: 'package', archive: true },
       { key: 'sharing', label: 'Шеринг', icon: 'grid-3x3', archive: true },
       { key: 'collections', label: 'Коллекции', icon: 'archive', archive: true },
@@ -118,7 +175,8 @@ function load(path) {
 
 /** Данные по адресу: из кэша, а если их нет или они устарели — заодно запрос. */
 function read(path) {
-  if ((!cache.has(path) || stale.has(path)) && !inflight.has(path) && !failures.has(path)) load(path);
+  if ((!cache.has(path) || stale.has(path)) && !inflight.has(path) && !failures.has(path))
+    load(path);
   return cache.get(path);
 }
 
@@ -160,8 +218,16 @@ function renderConnection() {
   if (plate) return;
   banner.insertAdjacentHTML(
     'beforebegin',
-    String(html`<div class="ops-conn-lost" id="conn-lost">${icon('circle-alert')}<span class="grow">Нет связи с сервером, данные от ${state.loadedAt?.toLocaleTimeString('ru-RU', { hour: '2-digit', minute: '2-digit' }) ?? '—'}</span>
-      <button class="ops-btn sm" data-action="retry">${icon('refresh-cw')}Повторить</button></div>`),
+    String(
+      html`<div class="ops-conn-lost" id="conn-lost">
+        ${icon('circle-alert')}<span class="grow"
+          >Нет связи с сервером, данные от
+          ${state.loadedAt?.toLocaleTimeString('ru-RU', { hour: '2-digit', minute: '2-digit' }) ??
+          '—'}</span
+        >
+        <button class="ops-btn sm" data-action="retry">${icon('refresh-cw')}Повторить</button>
+      </div>`,
+    ),
   );
 }
 
@@ -215,11 +281,19 @@ function currentTab() {
 
 // --- отрисовка ----------------------------------------------------------------
 
-const skeleton = html`<div class="ops-loading"><div class="ops-skeleton title"></div><div class="ops-skeleton"></div><div class="ops-skeleton"></div><div class="ops-skeleton"></div></div>`;
+const skeleton = html`<div class="ops-loading">
+  <div class="ops-skeleton title"></div>
+  <div class="ops-skeleton"></div>
+  <div class="ops-skeleton"></div>
+  <div class="ops-skeleton"></div>
+</div>`;
 
 function errorBlock(error) {
-  return html`<div class="ops-error">${icon('circle-alert')}<div>${error.message}</div>
-    <button class="ops-btn" data-action="retry">${icon('refresh-cw')}Повторить</button></div>`;
+  return html`<div class="ops-error">
+    ${icon('circle-alert')}
+    <div>${error.message}</div>
+    <button class="ops-btn" data-action="retry">${icon('refresh-cw')}Повторить</button>
+  </div>`;
 }
 
 function renderNav(tab) {
@@ -228,29 +302,52 @@ function renderNav(tab) {
     html`${SECTIONS.map((section) => ({ ...section, items: section.items.filter(visible) }))
       .filter((section) => section.items.length)
       .map(
-      (section) => html`<div class="ops-nav">
-        <div class="ops-nav-title">${section.title}</div>
-        ${section.items.map((item) => {
-          const count = item.count?.(state.counts) ?? 0;
-          return html`<a class="ops-nav-item" href="?tab=${item.key}" data-tab="${item.key}" aria-current="${item.key === tab ? 'page' : 'false'}">
-            ${icon(item.icon)}<span class="ops-nav-label">${item.label}</span>
-            ${count ? html`<span class="${classes('ops-nav-count', item.attn && 'attn')}">${count}</span>` : ''}
-          </a>`;
-        })}
-      </div>`,
-    )}`,
+        (section) =>
+          html`<div class="ops-nav">
+            <div class="ops-nav-title">${section.title}</div>
+            ${section.items.map((item) => {
+              const count = item.count?.(state.counts) ?? 0;
+              return html`<a
+                class="ops-nav-item"
+                href="?tab=${item.key}"
+                data-tab="${item.key}"
+                aria-current="${item.key === tab ? 'page' : 'false'}"
+              >
+                ${icon(item.icon)}<span class="ops-nav-label">${item.label}</span>
+                ${count
+                  ? html`<span class="${classes('ops-nav-count', item.attn && 'attn')}"
+                      >${count}</span
+                    >`
+                  : ''}
+              </a>`;
+            })}
+          </div>`,
+      )}`,
   );
 }
 
 function renderHeader(tab) {
   const item = ALL_ITEMS.find((entry) => entry.key === tab);
-  const updated = state.loadedAt ? state.loadedAt.toLocaleTimeString('ru-RU', { hour: '2-digit', minute: '2-digit' }) : null;
+  const updated = state.loadedAt
+    ? state.loadedAt.toLocaleTimeString('ru-RU', { hour: '2-digit', minute: '2-digit' })
+    : null;
   patch(
     header,
     html`<h1>${item.label}</h1>
       <div class="spacer"></div>
-      ${tab === 'sharing' ? snapshotStatus() : updated ? html`<div class="ops-last">${icon('clock')}обновлено в ${updated}</div>` : ''}
-      <button class="ops-btn ghost icon" data-action="refresh" title="Обновить" aria-label="Обновить">${icon('refresh-cw')}</button>`,
+      ${tab === 'sharing'
+        ? snapshotStatus()
+        : updated
+          ? html`<div class="ops-last">${icon('clock')}обновлено в ${updated}</div>`
+          : ''}
+      <button
+        class="ops-btn ghost icon"
+        data-action="refresh"
+        title="Обновить"
+        aria-label="Обновить"
+      >
+        ${icon('refresh-cw')}
+      </button>`,
   );
   const waiting = state.counts.applications + state.counts.sbp;
   const lost = missedRefreshes >= LOST_AFTER ? '⚠ Нет связи · ' : '';
@@ -260,8 +357,12 @@ function renderHeader(tab) {
 function renderFoot() {
   patch(
     foot,
-    html`<div class="whoami"><span class="ops-ellipsis">${state.me.name}</span>
-        <button class="ops-btn ghost icon sm" data-action="logout" title="Выйти" aria-label="Выйти">${icon('log-out')}</button></div>
+    html`<div class="whoami">
+        <span class="ops-ellipsis">${state.me.name}</span>
+        <button class="ops-btn ghost icon sm" data-action="logout" title="Выйти" aria-label="Выйти">
+          ${icon('log-out')}
+        </button>
+      </div>
       ${themeSwitch()}`,
   );
 }
@@ -278,7 +379,12 @@ function bodyMarkup(tab, data) {
   if (tab === 'queue') return queueView(data);
   if (tab === 'voting') return votingView(data, { runsPolls: Boolean(state.me.runsPolls) });
   if (tab === 'collections') return collectionsView(data);
-  if (tab === 'journal') return journalView({ items: data.items, more: data.items.length >= 100 && !data.exhausted, council: isCouncil() });
+  if (tab === 'journal')
+    return journalView({
+      items: data.items,
+      more: data.items.length >= 100 && !data.exhausted,
+      council: isCouncil(),
+    });
   return '';
 }
 
@@ -297,7 +403,12 @@ function renderSharing() {
       });
   }
   if (sharing.status === 'missing') {
-    patch(body, html`<div class="ops-empty">${icon('grid-3x3')}Снимка шеринга ещё нет: его кладёт пайплайн после обновления каталога</div>`);
+    patch(
+      body,
+      html`<div class="ops-empty">
+        ${icon('grid-3x3')}Снимка шеринга ещё нет: его кладёт пайплайн после обновления каталога
+      </div>`,
+    );
     return null;
   }
   if (sharing.status === 'error') {
@@ -316,7 +427,13 @@ function renderSharing() {
 function renderBody(tab) {
   if (tab === 'sharing') return renderSharing();
   // Голосованию нужен снимок шеринга для сверки имён: догружаем его и перерисовываем.
-  if (tab === 'voting' && sharing.status === 'idle') loadSharing().catch(() => undefined).finally(() => { renderedBodyKey = null; render(); });
+  if (tab === 'voting' && sharing.status === 'idle')
+    loadSharing()
+      .catch(() => undefined)
+      .finally(() => {
+        renderedBodyKey = null;
+        render();
+      });
   const path = listPath(tab);
   const data = read(path);
   const failure = failures.get(path);
@@ -346,11 +463,19 @@ function renderBody(tab) {
         label: `Перечитать: ${periodLabel(recheckPeriod)}`,
       }),
     );
-    for (const button of body.querySelectorAll('[data-release-tier]')) button.setAttribute('aria-pressed', String(button.dataset.releaseTier === (query.get('tier') ?? 'all')));
+    for (const button of body.querySelectorAll('[data-release-tier]'))
+      button.setAttribute(
+        'aria-pressed',
+        String(button.dataset.releaseTier === (query.get('tier') ?? 'all')),
+      );
   }
   if (tab === 'collections') {
     patch(document.getElementById('collections-table'), collectionsTable(data));
-    for (const chip of body.querySelectorAll('[data-filter="filter"]')) chip.setAttribute('aria-pressed', String(chip.dataset.value === (query.get('filter') ?? 'all')));
+    for (const chip of body.querySelectorAll('[data-filter="filter"]'))
+      chip.setAttribute(
+        'aria-pressed',
+        String(chip.dataset.value === (query.get('filter') ?? 'all')),
+      );
   }
   return data;
 }
@@ -360,7 +485,10 @@ function drawerMarkup(tab, id, listData) {
     // Чат вне месяцев (главный зал и прочие) открывается по своему id, месяц — по периоду.
     if (id.startsWith('-')) {
       const chat = read(`/api/roster?id=${id}`);
-      return { wide: true, markup: chat ? chatDrawer(chat) : html`<div class="ops-drawer-body">${skeleton}</div>` };
+      return {
+        wide: true,
+        markup: chat ? chatDrawer(chat) : html`<div class="ops-drawer-body">${skeleton}</div>`,
+      };
     }
     const month = listData?.items.find((entry) => entry.period === id);
     if (!month) return null;
@@ -369,10 +497,22 @@ function drawerMarkup(tab, id, listData) {
     const chatId = tier === 'regular' || tier === 'plus' ? month[tier].chatId : null;
     const known = chatId ? listData.rosters?.[chatId] : null;
     const roster = known ? read(`/api/roster?id=${chatId}`) : null;
-    return { wide: true, markup: monthDrawer(month, { titles: listData.titles, rosters: listData.rosters ?? {}, roster, loading: Boolean(known) && !roster }) };
+    return {
+      wide: true,
+      markup: monthDrawer(month, {
+        titles: listData.titles,
+        rosters: listData.rosters ?? {},
+        roster,
+        loading: Boolean(known) && !roster,
+      }),
+    };
   }
   if (tab === 'sharing') {
-    const markup = studioDrawer({ name: id, month: params().get('month'), releases: read('/api/releases')?.items });
+    const markup = studioDrawer({
+      name: id,
+      month: params().get('month'),
+      releases: read('/api/releases')?.items,
+    });
     return markup ? { wide: true, markup } : null;
   }
   const path = drawerPath(tab, id);
@@ -380,11 +520,23 @@ function drawerMarkup(tab, id, listData) {
   const data = read(path);
   const failure = failures.get(path);
   if (!data) {
-    if (failure) return { wide: false, markup: html`<div class="ops-drawer-head"><div class="grow"></div><button class="ops-btn ghost icon" data-close aria-label="Закрыть">${icon('x')}</button></div>${errorBlock(failure)}` };
-    return { wide: tab !== 'applications', markup: html`<div class="ops-drawer-body">${skeleton}</div>` };
+    if (failure)
+      return {
+        wide: false,
+        markup: html`<div class="ops-drawer-head">
+            <div class="grow"></div>
+            <button class="ops-btn ghost icon" data-close aria-label="Закрыть">${icon('x')}</button>
+          </div>
+          ${errorBlock(failure)}`,
+      };
+    return {
+      wide: tab !== 'applications',
+      markup: html`<div class="ops-drawer-body">${skeleton}</div>`,
+    };
   }
   if (tab === 'releases') return { wide: true, markup: releaseDrawer(data, state.cover) };
-  if (tab === 'collections') return { wide: true, markup: collectionDrawer(data, { council: isCouncil() }) };
+  if (tab === 'collections')
+    return { wide: true, markup: collectionDrawer(data, { council: isCouncil() }) };
   if (tab === 'applications') return { wide: false, markup: applicationDrawer(data) };
   if (tab === 'sbp') return { wide: true, markup: sbpDrawer(data) };
   if (tab === 'members') {
@@ -437,13 +589,15 @@ function renderDrawer(tab, listData) {
   const markup = String(opened.markup);
   if (drawer.dataset.shown === markup) return;
   // Перерисовка той же карточки (выбрали превью, сменили вкладку) не должна сбрасывать прокрутку.
-  const scrolled = drawer.dataset.shownId === id ? (drawer.querySelector('.ops-drawer-body')?.scrollTop ?? 0) : 0;
+  const scrolled =
+    drawer.dataset.shownId === id ? (drawer.querySelector('.ops-drawer-body')?.scrollTop ?? 0) : 0;
   drawer.innerHTML = markup;
   drawer.dataset.shown = markup;
   drawer.dataset.shownId = id;
   const drawerBody = drawer.querySelector('.ops-drawer-body');
   if (drawerBody) drawerBody.scrollTop = scrolled;
-  if (tab === 'sharing') drawer.querySelector('.ops-tr.is-selected')?.scrollIntoView({ block: 'center' });
+  if (tab === 'sharing')
+    drawer.querySelector('.share-mrow.is-selected')?.scrollIntoView({ block: 'center' });
   mountSelects(tab, id);
 }
 
@@ -455,7 +609,8 @@ function dropCover() {
 function render() {
   if (!state.me) return;
   const tab = currentTab();
-  if (state.cover && (tab !== 'releases' || String(state.cover.releaseId) !== params().get('id'))) dropCover();
+  if (state.cover && (tab !== 'releases' || String(state.cover.releaseId) !== params().get('id')))
+    dropCover();
   renderNav(tab);
   renderHeader(tab);
   const listData = renderBody(tab);
@@ -501,11 +656,19 @@ async function mountGuestSelect(id) {
         .map((member) => ({
           value: member.id,
           label: member.name,
-          hint: [member.username ? `@${member.username}` : null, `id ${member.id}`].filter(Boolean).join(' · '),
+          hint: [member.username ? `@${member.username}` : null, `id ${member.id}`]
+            .filter(Boolean)
+            .join(' · '),
         })),
       value: null,
       placeholder: 'Найти участника: имя, @юзернейм или id',
-      onChange: (userId) => mutate(null, '/api/collection/guest', { id: Number(id), userId, on: true }, 'Вход открыт: ключ человек возьмёт в мини-апке'),
+      onChange: (userId) =>
+        mutate(
+          null,
+          '/api/collection/guest',
+          { id: Number(id), userId, on: true },
+          'Вход открыт: ключ человек возьмёт в мини-апке',
+        ),
     }),
   );
 }
@@ -518,7 +681,9 @@ function mountSelects(tab, id) {
   const roleSlot = drawer.querySelector('[data-slot="role-select"]');
   if (roleSlot) {
     const myRank = Math.max(0, ...state.me.roles.map((role) => ROLE_RANK[role] ?? 0));
-    const options = GRANTABLE_ROLES.filter((role) => (ROLE_RANK[role] ?? 0) < myRank && !member.roles.includes(role)).map((role) => ({
+    const options = GRANTABLE_ROLES.filter(
+      (role) => (ROLE_RANK[role] ?? 0) < myRank && !member.roles.includes(role),
+    ).map((role) => ({
       value: role,
       label: ROLE_LABELS[role] ?? role,
       hint: role,
@@ -528,7 +693,13 @@ function mountSelects(tab, id) {
         options,
         value: null,
         placeholder: 'Найти роль',
-        onChange: (role) => mutate(null, '/api/member/role', { id: member.id, role, grant: true }, `Роль «${ROLE_LABELS[role] ?? role}» выдана`),
+        onChange: (role) =>
+          mutate(
+            null,
+            '/api/member/role',
+            { id: member.id, role, grant: true },
+            `Роль «${ROLE_LABELS[role] ?? role}» выдана`,
+          ),
       }),
     );
   }
@@ -545,7 +716,11 @@ function mountSelects(tab, id) {
         placeholder: 'Найти месяц',
         onChange: (period) => {
           state.grant.period = period;
-          state.grant.tier = grantChoices(state.me.period, member.months).find((choice) => choice.period === period)?.plusOnly ? 'plus' : 'regular';
+          state.grant.tier = grantChoices(state.me.period, member.months).find(
+            (choice) => choice.period === period,
+          )?.plusOnly
+            ? 'plus'
+            : 'regular';
           render();
         },
       }),
@@ -556,8 +731,15 @@ function mountSelects(tab, id) {
 // --- действия -------------------------------------------------------------------
 
 function toast(text, level = 'ok') {
-  patch(banner, html`<div class="${classes('banner', level)}">${icon(level === 'ok' ? 'circle-check' : 'circle-alert')}<span class="grow">${text}</span>
-    <button class="ops-btn ghost icon sm" data-action="banner-close" aria-label="Скрыть">${icon('x')}</button></div>`);
+  patch(
+    banner,
+    html`<div class="${classes('banner', level)}">
+      ${icon(level === 'ok' ? 'circle-check' : 'circle-alert')}<span class="grow">${text}</span>
+      <button class="ops-btn ghost icon sm" data-action="banner-close" aria-label="Скрыть">
+        ${icon('x')}
+      </button>
+    </div>`,
+  );
   clearTimeout(toast.timer);
   if (level === 'ok') toast.timer = setTimeout(() => patch(banner, ''), 4000);
 }
@@ -583,11 +765,13 @@ async function mutate(control, path, payload, doneText) {
   else await run();
 }
 
-const saveCollection = (control, changes, doneText) => mutate(control, '/api/collection/save', { id: Number(params().get('id')), ...changes }, doneText);
+const saveCollection = (control, changes, doneText) =>
+  mutate(control, '/api/collection/save', { id: Number(params().get('id')), ...changes }, doneText);
 
 const expelText = (name, inChats) =>
   `Выгнать ${name} из всех чатов логова? ${inChats ? `Сейчас он состоит в ${inChats}.` : 'Сейчас он ни в одном не состоит, но войти уже не сможет.'} Бот перестанет ему отвечать. Где бот сам админ, человек вылетит сразу, остальные чаты закроет Гоблин Шеф в течение часа.`;
-const expelDone = (state) => `Выгнан. Закрыто чатов: ${state.done} из ${state.total}, остальные закроет Гоблин Шеф в течение часа`;
+const expelDone = (state) =>
+  `Выгнан. Закрыто чатов: ${state.done} из ${state.total}, остальные закроет Гоблин Шеф в течение часа`;
 
 const openMember = () => cache.get(drawerPath('members', params().get('id')));
 const openItem = (tab) => cache.get(drawerPath(tab, params().get('id')));
@@ -600,7 +784,14 @@ async function toggleShareMark(button) {
   const where = { plus: 'в расширенный', collection: 'в коллекцию студии' }[tier] ?? 'в обычный';
   await whileBusy(button, async () => {
     try {
-      const reply = await post('/api/sharing/mark', { studio: params().get('id'), period, tier, on });
+      const studio = params().get('id');
+      const reply = await post('/api/sharing/mark', {
+        studio,
+        period,
+        tier,
+        on,
+        ...(on ? { source: draftSource({ studio, period }) } : {}),
+      });
       applyMarks(reply.items);
       // Пометка сразу видна в очереди агента — старый снимок очереди выбрасываем.
       forget();
@@ -614,14 +805,22 @@ async function toggleShareMark(button) {
   render();
 }
 
+/** Выбрать, откуда брать архив месяца. С открытой пометкой выбор сразу уходит агенту. */
 async function pickShareSource(button) {
-  const source = button.dataset.sharePick || null;
+  const studio = params().get('id');
+  const period = button.dataset.sharePeriod;
+  const source = button.dataset.shareSrc || null;
+  if (!chooseSource({ studio, period, source })) return render();
   await whileBusy(button, async () => {
     try {
-      const reply = await post('/api/sharing/mark/source', { studio: params().get('id'), period: button.dataset.sharePeriod, source });
+      const reply = await post('/api/sharing/mark/source', { studio, period, source });
       applyMarks(reply.items);
       forget();
-      toast(source ? `Агент возьмёт архив из ${button.textContent.trim()}` : 'Агент возьмёт самый полный архив');
+      toast(
+        source
+          ? `Агент возьмёт архив из ${button.querySelector('.share-source')?.textContent.trim()}`
+          : 'Агент возьмёт самый полный архив',
+      );
     } catch (error) {
       if (error.status === 401) return showLogin();
       if (error.status === 409) applyMarks((await get('/api/sharing/marks')).items);
@@ -663,26 +862,71 @@ async function runAction(button) {
   if (action === 'collection-build' || action === 'collection-build-cancel') {
     const on = action === 'collection-build';
     const item = openItem('collections');
-    if (on && !(await confirmDialog({ text: `Собрать коллекцию «${item.studio}» агентом? Он заведёт новый канал и скопирует туда релизы студии из логова.`, confirmLabel: 'Собрать', cancelLabel: 'Отмена' }))) return;
-    return mutate(button, '/api/collection/build', { id: item.id, on }, on ? 'Сборка в очереди: агент возьмёт её в ближайший час' : 'Просьба о сборке снята');
+    if (
+      on &&
+      !(await confirmDialog({
+        text: `Собрать коллекцию «${item.studio}» агентом? Он заведёт новый канал и скопирует туда релизы студии из логова.`,
+        confirmLabel: 'Собрать',
+        cancelLabel: 'Отмена',
+      }))
+    )
+      return;
+    return mutate(
+      button,
+      '/api/collection/build',
+      { id: item.id, on },
+      on ? 'Сборка в очереди: агент возьмёт её в ближайший час' : 'Просьба о сборке снята',
+    );
   }
   if (action === 'recheck-releases') {
     const period = params().get('month') || cache.get('/api/releases')?.items[0]?.period;
     if (period) return mutate(button, '/api/recheck', { kind: 'releases', period }, RECHECK_HINT);
     return;
   }
-  if (action === 'recheck-collection') return mutate(button, '/api/recheck', { kind: 'collection', id: openItem('collections').id }, RECHECK_HINT);
+  if (action === 'recheck-collection')
+    return mutate(
+      button,
+      '/api/recheck',
+      { kind: 'collection', id: openItem('collections').id },
+      RECHECK_HINT,
+    );
   if (action === 'collection-fill-all') {
     const item = openItem('collections');
-    const periods = item.months.filter((month) => month.lair && !month.late && !month.packs.length && (!month.fill || month.fill.status === 'failed')).map((month) => month.period);
-    return mutate(button, '/api/collection/fill', { id: item.id, periods, on: true }, `В очереди на копирование: ${periods.length}`);
+    const periods = item.months
+      .filter(
+        (month) =>
+          month.lair &&
+          !month.late &&
+          !month.packs.length &&
+          (!month.fill || month.fill.status === 'failed'),
+      )
+      .map((month) => month.period);
+    return mutate(
+      button,
+      '/api/collection/fill',
+      { id: item.id, periods, on: true },
+      `В очереди на копирование: ${periods.length}`,
+    );
   }
 
   if (action === 'application-approve' || action === 'application-reject') {
     const item = openItem('applications');
     const approve = action === 'application-approve';
-    if (!approve && !(await confirmDialog({ text: `Отклонить заявку ${item.person.name}? Бот сразу ответит отказом.`, confirmLabel: 'Отклонить', cancelLabel: 'Отмена' }))) return;
-    return mutate(button, '/api/application/decide', { id: item.id, verdict: approve ? 'approve' : 'reject' }, approve ? 'Заявка одобрена, человеку ушло приглашение' : 'Заявка отклонена');
+    if (
+      !approve &&
+      !(await confirmDialog({
+        text: `Отклонить заявку ${item.person.name}? Бот сразу ответит отказом.`,
+        confirmLabel: 'Отклонить',
+        cancelLabel: 'Отмена',
+      }))
+    )
+      return;
+    return mutate(
+      button,
+      '/api/application/decide',
+      { id: item.id, verdict: approve ? 'approve' : 'reject' },
+      approve ? 'Заявка одобрена, человеку ушло приглашение' : 'Заявка отклонена',
+    );
   }
   if (action === 'sbp-close') {
     const item = openItem('sbp');
@@ -690,7 +934,12 @@ async function runAction(button) {
       ? `Закрыть перевод №${item.id} от ${item.person.name} без сообщения? Человеку ничего не придёт, вход в коллекцию «${item.collection}» сам не откроется — если проводишь руками, впусти его в карточке коллекции.`
       : `Закрыть перевод №${item.id} от ${item.person.name} без сообщения? Человеку ничего не придёт, ${periodLabel(item.period)} сам не откроется — если проводишь руками, выдай месяц в карточке.`;
     if (!(await confirmDialog({ text, confirmLabel: 'Закрыть', cancelLabel: 'Отмена' }))) return;
-    return mutate(button, '/api/sbp/decide', { id: item.id, verdict: 'close' }, 'Перевод закрыт, человеку ничего не ушло');
+    return mutate(
+      button,
+      '/api/sbp/decide',
+      { id: item.id, verdict: 'close' },
+      'Перевод закрыт, человеку ничего не ушло',
+    );
   }
   if (action === 'sbp-confirm' || action === 'sbp-reject') {
     const item = openItem('sbp');
@@ -698,9 +947,26 @@ async function runAction(button) {
     const text = confirmIt
       ? `Зачесть ${item.amount ? rub(item.amount) : 'перевод'} от ${item.person.name}? ${item.collection ? `Откроется вход в коллекцию «${item.collection}», ключ уйдёт` : `Откроется ${periodLabel(item.period)} (${tierLabel(item.tier)}), ключи уйдут`} в личку.`
       : `Не зачитывать перевод ${item.person.name}? Бот попросит проверить сумму и прислать новый скрин.`;
-    if (!(await confirmDialog({ text, confirmLabel: confirmIt ? 'Зачесть' : 'Не зачитывать', cancelLabel: 'Отмена' }))) return;
-    return mutate(button, '/api/sbp/decide', { id: item.id, verdict: confirmIt ? 'confirm' : 'reject' }, (result) =>
-      result.alreadyOwned ? (item.collection ? 'Вход в коллекцию у человека уже есть — перевод не зачтён, верни его руками' : 'Месяц уже оплачен звёздами — перевод не зачтён, верни его руками') : confirmIt ? 'Перевод зачтён, ключи отправлены' : 'Перевод не зачтён',
+    if (
+      !(await confirmDialog({
+        text,
+        confirmLabel: confirmIt ? 'Зачесть' : 'Не зачитывать',
+        cancelLabel: 'Отмена',
+      }))
+    )
+      return;
+    return mutate(
+      button,
+      '/api/sbp/decide',
+      { id: item.id, verdict: confirmIt ? 'confirm' : 'reject' },
+      (result) =>
+        result.alreadyOwned
+          ? item.collection
+            ? 'Вход в коллекцию у человека уже есть — перевод не зачтён, верни его руками'
+            : 'Месяц уже оплачен звёздами — перевод не зачтён, верни его руками'
+          : confirmIt
+            ? 'Перевод зачтён, ключи отправлены'
+            : 'Перевод не зачтён',
     );
   }
 
@@ -713,71 +979,161 @@ async function runAction(button) {
     if (!cover) return;
     const done = (result) => {
       dropCover();
-      return coverOutcome(result, { replaced: 'Обложка заменена в Логове и в посте канала', none: 'Обложка заменена в Логове. Поста в канале у релиза нет' });
+      return coverOutcome(result, {
+        replaced: 'Обложка заменена в Логове и в посте канала',
+        none: 'Обложка заменена в Логове. Поста в канале у релиза нет',
+      });
     };
     if (!cover.blob) return;
     const source = cover.kind === 'file' ? 'upload' : cover.names.length > 1 ? 'collage' : 'frame';
-    return mutate(button, `/api/release/cover?id=${cover.releaseId}&source=${source}`, cover.blob, done);
+    return mutate(
+      button,
+      `/api/release/cover?id=${cover.releaseId}&source=${source}`,
+      cover.blob,
+      done,
+    );
   }
   if (action === 'closure-add') {
     const from = fromMonthInput(document.getElementById('closure-from')?.value);
     const to = fromMonthInput(document.getElementById('closure-to')?.value);
     if (!from) return toast('Укажи месяц, с которого студия закрыта', 'danger');
     if (to && to < from) return toast('Конец перерыва раньше начала', 'danger');
-    return mutate(button, '/api/collection/closure', { id: Number(params().get('id')), from, to }, to ? `Перерыв добавлен: ${periodLabel(from)} — ${periodLabel(to)}` : `Студия закрыта с ${periodLabel(from)} по сей день`);
+    return mutate(
+      button,
+      '/api/collection/closure',
+      { id: Number(params().get('id')), from, to },
+      to
+        ? `Перерыв добавлен: ${periodLabel(from)} — ${periodLabel(to)}`
+        : `Студия закрыта с ${periodLabel(from)} по сей день`,
+    );
   }
   if (action === 'release-rename') {
     const studio = document.getElementById('release-studio')?.value.trim() ?? '';
     const pack = document.getElementById('release-pack')?.value.trim() ?? '';
     if (!studio) return toast('Имя студии не может быть пустым', 'danger');
-    return mutate(button, '/api/release/rename', { id: Number(params().get('id')), studio, pack: pack || null }, renameOutcome);
+    return mutate(
+      button,
+      '/api/release/rename',
+      { id: Number(params().get('id')), studio, pack: pack || null },
+      renameOutcome,
+    );
   }
   if (action === 'cover-post') {
-    return mutate(button, '/api/release/cover/post', { id: Number(params().get('id')) }, (result) => coverOutcome(result, { replaced: 'Обложка в посте канала заменена' }));
+    return mutate(button, '/api/release/cover/post', { id: Number(params().get('id')) }, (result) =>
+      coverOutcome(result, { replaced: 'Обложка в посте канала заменена' }),
+    );
   }
 
   const member = openMember();
   if (!member) return;
   if (action === 'role-remove') {
     const role = button.dataset.role;
-    return mutate(button, '/api/member/role', { id: member.id, role, grant: false }, `Роль «${ROLE_LABELS[role] ?? role}» снята`);
+    return mutate(
+      button,
+      '/api/member/role',
+      { id: member.id, role, grant: false },
+      `Роль «${ROLE_LABELS[role] ?? role}» снята`,
+    );
   }
   if (action === 'ban') {
-    if (!(await confirmDialog({ text: `Заблокировать ${member.name}? Бот перестанет ему отвечать, ключи выдаваться не будут.`, confirmLabel: 'Заблокировать', cancelLabel: 'Отмена' }))) return;
-    return mutate(button, '/api/member/role', { id: member.id, role: 'banned', grant: true }, 'Заблокирован');
+    if (
+      !(await confirmDialog({
+        text: `Заблокировать ${member.name}? Бот перестанет ему отвечать, ключи выдаваться не будут.`,
+        confirmLabel: 'Заблокировать',
+        cancelLabel: 'Отмена',
+      }))
+    )
+      return;
+    return mutate(
+      button,
+      '/api/member/role',
+      { id: member.id, role: 'banned', grant: true },
+      'Заблокирован',
+    );
   }
   if (action === 'expel') {
-    if (!(await confirmDialog({ text: expelText(member.name, (member.chats ?? []).length), confirmLabel: 'Выгнать отовсюду', cancelLabel: 'Отмена' }))) return;
+    if (
+      !(await confirmDialog({
+        text: expelText(member.name, (member.chats ?? []).length),
+        confirmLabel: 'Выгнать отовсюду',
+        cancelLabel: 'Отмена',
+      }))
+    )
+      return;
     return mutate(button, '/api/member/expel', { id: member.id }, expelDone);
   }
   if (action === 'pardon') {
     const text = `Снять изгнание с ${member.name}? Запреты в чатах снимутся, бот снова начнёт отвечать. В чаты он сам не вернётся: ключи ему нужны заново.`;
-    if (!(await confirmDialog({ text, confirmLabel: 'Снять изгнание', cancelLabel: 'Отмена' }))) return;
-    return mutate(button, '/api/member/pardon', { id: member.id }, 'Изгнание снято. Запреты в чатах Гоблин Шеф снимет в течение часа');
+    if (!(await confirmDialog({ text, confirmLabel: 'Снять изгнание', cancelLabel: 'Отмена' })))
+      return;
+    return mutate(
+      button,
+      '/api/member/pardon',
+      { id: member.id },
+      'Изгнание снято. Запреты в чатах Гоблин Шеф снимет в течение часа',
+    );
   }
-  if (action === 'unban') return mutate(button, '/api/member/role', { id: member.id, role: 'banned', grant: false }, 'Разблокирован');
+  if (action === 'unban')
+    return mutate(
+      button,
+      '/api/member/role',
+      { id: member.id, role: 'banned', grant: false },
+      'Разблокирован',
+    );
   if (action === 'collection-revoke') {
     const text = `Забрать у ${member.name} вход в коллекцию «${button.dataset.studio}»? Новый ключ он взять не сможет. Если он уже в канале, из канала это его не уберёт.`;
     if (!(await confirmDialog({ text, confirmLabel: 'Забрать', cancelLabel: 'Отмена' }))) return;
-    return mutate(button, '/api/collection/guest', { id: Number(button.dataset.collection), userId: member.id, on: false }, 'Вход в коллекцию забран');
+    return mutate(
+      button,
+      '/api/collection/guest',
+      { id: Number(button.dataset.collection), userId: member.id, on: false },
+      'Вход в коллекцию забран',
+    );
   }
   if (action === 'month-revoke') {
     const { period, tier } = button.dataset;
-    if (!(await confirmDialog({ text: `Забрать ${periodLabel(period)} (${tierLabel(tier)}) у ${member.name}? Из канала это человека не удалит.`, confirmLabel: 'Забрать', cancelLabel: 'Отмена' }))) return;
-    return mutate(button, '/api/member/month', { id: member.id, period, tier, grant: false }, 'Месяц забран');
+    if (
+      !(await confirmDialog({
+        text: `Забрать ${periodLabel(period)} (${tierLabel(tier)}) у ${member.name}? Из канала это человека не удалит.`,
+        confirmLabel: 'Забрать',
+        cancelLabel: 'Отмена',
+      }))
+    )
+      return;
+    return mutate(
+      button,
+      '/api/member/month',
+      { id: member.id, period, tier, grant: false },
+      'Месяц забран',
+    );
   }
   if (action === 'month-grant') {
     const period = state.grant.period;
     if (!period) return;
-    return mutate(button, '/api/member/month', { id: member.id, period, tier: state.grant.tier, grant: true }, `${capital(periodLabel(period))} выдан, ключ отправлен`);
+    return mutate(
+      button,
+      '/api/member/month',
+      { id: member.id, period, tier: state.grant.tier, grant: true },
+      `${capital(periodLabel(period))} выдан, ключ отправлен`,
+    );
   }
   if (action === 'scroll-grant') {
     const amount = Number(state.grant.scrollAmount);
-    return mutate(button, '/api/member/scroll', { id: member.id, kind: state.grant.scrollKind, amount }, (result) => `Свитки выданы, теперь ${result.balance}`);
+    return mutate(
+      button,
+      '/api/member/scroll',
+      { id: member.id, kind: state.grant.scrollKind, amount },
+      (result) => `Свитки выданы, теперь ${result.balance}`,
+    );
   }
   if (action === 'trophy') {
     const key = button.dataset.key;
-    return mutate(button, '/api/member/trophy', { id: member.id, key }, `Трофей «${TROPHY_TITLES[key]}» выдан`);
+    return mutate(
+      button,
+      '/api/member/trophy',
+      { id: member.id, key },
+      `Трофей «${TROPHY_TITLES[key]}» выдан`,
+    );
   }
 }
 
@@ -785,16 +1141,28 @@ async function runAction(button) {
 function collectionsTail(collections) {
   if (!collections) return { text: '', failed: false };
   const parts = [];
-  if (collections.replaced) parts.push(collections.replaced > 1 ? `в коллекциях (${collections.replaced})` : 'в коллекции');
-  const failed = collections.failed.map((item) => `в коллекции «${item.title}» не вышло: ${item.reason}`);
-  return { text: [parts.length ? `Также ${parts.join(', ')}.` : '', ...failed].filter(Boolean).join(' '), failed: failed.length > 0 };
+  if (collections.replaced)
+    parts.push(collections.replaced > 1 ? `в коллекциях (${collections.replaced})` : 'в коллекции');
+  const failed = collections.failed.map(
+    (item) => `в коллекции «${item.title}» не вышло: ${item.reason}`,
+  );
+  return {
+    text: [parts.length ? `Также ${parts.join(', ')}.` : '', ...failed].filter(Boolean).join(' '),
+    failed: failed.length > 0,
+  };
 }
 
 function coverOutcome(result, texts) {
   const tail = collectionsTail(result.collections);
-  if (result.post === 'failed') return { text: `В Логове обложка новая, пост в канале остался прежним: ${result.reason}. ${tail.text}`.trim(), level: 'danger' };
+  if (result.post === 'failed')
+    return {
+      text: `В Логове обложка новая, пост в канале остался прежним: ${result.reason}. ${tail.text}`.trim(),
+      level: 'danger',
+    };
   const base = texts[result.post];
-  return tail.text ? { text: `${base}. ${tail.text}`, level: tail.failed ? 'warning' : undefined } : base;
+  return tail.text
+    ? { text: `${base}. ${tail.text}`, level: tail.failed ? 'warning' : undefined }
+    : base;
 }
 
 function renameOutcome(result) {
@@ -805,14 +1173,18 @@ function renameOutcome(result) {
     failed: `В Логове подпись новая, пост в канале остался прежним: ${result.reason}`,
   }[result.post];
   const text = tail.text ? `${base}. ${tail.text}` : base;
-  return result.post === 'failed' || tail.failed ? { text, level: result.post === 'failed' ? 'danger' : 'warning' } : text;
+  return result.post === 'failed' || tail.failed
+    ? { text, level: result.post === 'failed' ? 'danger' : 'warning' }
+    : text;
 }
 
 /** Нажатие на кадр: добавить в выбор или убрать. Один кадр идёт обложкой как есть, из нескольких собирается коллаж. */
 async function toggleFrame(name) {
   const releaseId = Number(params().get('id'));
   const chosen = state.cover?.kind === 'frames' ? state.cover.names : [];
-  const names = chosen.includes(name) ? chosen.filter((entry) => entry !== name) : [...chosen, name];
+  const names = chosen.includes(name)
+    ? chosen.filter((entry) => entry !== name)
+    : [...chosen, name];
   dropCover();
   if (names.length === 0 || names.length > COLLAGE_LIMIT) return render();
   const cover = { releaseId, kind: 'frames', names };
@@ -849,7 +1221,12 @@ async function pickCoverFile(input) {
     blob = await coverFromFiles(files);
   } catch {
     input.value = '';
-    return toast(files.length > 1 ? 'Какой-то из файлов не читается как картинка' : 'Файл не читается как картинка', 'danger');
+    return toast(
+      files.length > 1
+        ? 'Какой-то из файлов не читается как картинка'
+        : 'Файл не читается как картинка',
+      'danger',
+    );
   }
   dropCover();
   state.cover = { releaseId, kind: 'file', blob, url: URL.createObjectURL(blob) };
@@ -863,8 +1240,13 @@ async function loadMoreJournal(button) {
   await whileBusy(button, async () => {
     try {
       const kind = params().get('kind');
-      const next = await get(`/api/journal?before=${last.id}${kind && kind !== 'all' ? `&kind=${kind}` : ''}`);
-      cache.set(path, { items: [...data.items, ...next.items], exhausted: next.items.length < 100 });
+      const next = await get(
+        `/api/journal?before=${last.id}${kind && kind !== 'all' ? `&kind=${kind}` : ''}`,
+      );
+      cache.set(path, {
+        items: [...data.items, ...next.items],
+        exhausted: next.items.length < 100,
+      });
     } catch (error) {
       toast(error.message, 'danger');
     }
@@ -876,7 +1258,8 @@ async function loadMoreJournal(button) {
  * Закрыть дравер. В «Релизах» `month` — отбор списка по месяцу, а не часть дравера:
  * раньше крестик сбрасывал и его, и список прыгал на последний месяц.
  */
-const closedDrawer = () => (currentTab() === 'releases' ? { id: null, sub: null } : { id: null, sub: null, month: null });
+const closedDrawer = () =>
+  currentTab() === 'releases' ? { id: null, sub: null } : { id: null, sub: null, month: null };
 
 // --- голосования ---------------------------------------------------------------
 
@@ -894,7 +1277,8 @@ async function votingClick(target) {
       confirmLabel: 'Разослать',
       cancelLabel: 'Отмена',
     });
-    if (agreed) await mutate(step, '/api/voting/launch', { period }, 'Опросы разосланы в общий чат');
+    if (agreed)
+      await mutate(step, '/api/voting/launch', { period }, 'Опросы разосланы в общий чат');
     return;
   }
   if (step?.dataset.voting === 'close') {
@@ -903,7 +1287,8 @@ async function votingClick(target) {
       confirmLabel: 'Закрыть',
       cancelLabel: 'Отмена',
     });
-    if (agreed) await mutate(step, '/api/voting/close', { period }, 'Голосование закрыто, итоги посчитаны');
+    if (agreed)
+      await mutate(step, '/api/voting/close', { period }, 'Голосование закрыто, итоги посчитаны');
     return;
   }
   if (step?.dataset.voting === 'approve') {
@@ -914,13 +1299,24 @@ async function votingClick(target) {
       cancelLabel: 'Отмена',
     });
     if (agreed) {
-      await mutate(step, '/api/voting/approve', { period, winners }, `Итоги утверждены: в плане ${plural(winners.length, ['студия', 'студии', 'студий'])}`);
+      await mutate(
+        step,
+        '/api/voting/approve',
+        { period, winners },
+        `Итоги утверждены: в плане ${plural(winners.length, ['студия', 'студии', 'студий'])}`,
+      );
       picks.period = null;
     }
     return;
   }
   const remove = target.closest('[data-voting-remove]');
-  if (remove) return mutate(remove, '/api/voting/candidate', { period, name: remove.dataset.votingRemove, on: false }, 'Кандидат убран');
+  if (remove)
+    return mutate(
+      remove,
+      '/api/voting/candidate',
+      { period, name: remove.dataset.votingRemove, on: false },
+      'Кандидат убран',
+    );
   const pick = target.closest('[data-voting-pick]');
   if (pick) {
     const entry = picks.chosen.get(pick.dataset.votingPick);
@@ -930,14 +1326,36 @@ async function votingClick(target) {
   }
   const planRemove = target.closest('[data-plan-remove]');
   if (planRemove) {
-    const agreed = await confirmDialog({ text: `Убрать ${planRemove.dataset.planName} из плана на ${periodLabel(period)}? Агент перестанет искать эту студию.`, confirmLabel: 'Убрать', cancelLabel: 'Отмена' });
-    if (agreed) await mutate(planRemove, '/api/plan/remove', { id: Number(planRemove.dataset.planRemove) }, 'Убрано из плана');
+    const agreed = await confirmDialog({
+      text: `Убрать ${planRemove.dataset.planName} из плана на ${periodLabel(period)}? Агент перестанет искать эту студию.`,
+      confirmLabel: 'Убрать',
+      cancelLabel: 'Отмена',
+    });
+    if (agreed)
+      await mutate(
+        planRemove,
+        '/api/plan/remove',
+        { id: Number(planRemove.dataset.planRemove) },
+        'Убрано из плана',
+      );
     return;
   }
   const flawed = target.closest('[data-plan-flawed]');
-  if (flawed) return mutate(flawed, '/api/plan/update', { id: Number(flawed.dataset.planFlawed), status: 'flawed' }, 'Отмечено: залит с косяками');
+  if (flawed)
+    return mutate(
+      flawed,
+      '/api/plan/update',
+      { id: Number(flawed.dataset.planFlawed), status: 'flawed' },
+      'Отмечено: залит с косяками',
+    );
   const fixed = target.closest('[data-plan-fixed]');
-  if (fixed) return mutate(fixed, '/api/plan/update', { id: Number(fixed.dataset.planFixed), status: 'uploaded' }, 'Отмечено: исправлено');
+  if (fixed)
+    return mutate(
+      fixed,
+      '/api/plan/update',
+      { id: Number(fixed.dataset.planFixed), status: 'uploaded' },
+      'Отмечено: исправлено',
+    );
 }
 
 document.addEventListener('submit', (event) => {
@@ -949,18 +1367,34 @@ document.addEventListener('submit', (event) => {
   const value = field.value.trim();
   if (!value) return;
   const period = votingPeriod();
-  if (form.dataset.votingForm === 'candidate') mutate(button, '/api/voting/candidate', { period, name: value, on: true }, `Добавлено в кандидаты: ${value}`);
+  if (form.dataset.votingForm === 'candidate')
+    mutate(
+      button,
+      '/api/voting/candidate',
+      { period, name: value, on: true },
+      `Добавлено в кандидаты: ${value}`,
+    );
   else mutate(button, '/api/plan/add', { period, studio: value }, `Добавлено в план: ${value}`);
 });
 
 // --- события ----------------------------------------------------------------
 
-const JOURNAL_TABS = { member: 'members', month: 'months', release: 'releases', collection: 'collections' };
+const JOURNAL_TABS = {
+  member: 'members',
+  month: 'months',
+  release: 'releases',
+  collection: 'collections',
+};
 
 document.addEventListener('click', async (event) => {
   const target = event.target;
   if (!(target instanceof Element)) return;
-  if (target.closest('[data-voting], [data-voting-remove], [data-voting-pick], [data-plan-remove], [data-plan-flawed], [data-plan-fixed]')) return votingClick(target);
+  if (
+    target.closest(
+      '[data-voting], [data-voting-remove], [data-voting-pick], [data-plan-remove], [data-plan-flawed], [data-plan-fixed]',
+    )
+  )
+    return votingClick(target);
   const tabLink = target.closest('[data-tab], [data-tab-link]');
   if (tabLink && !event.metaKey && !event.ctrlKey) {
     event.preventDefault();
@@ -969,31 +1403,95 @@ document.addEventListener('click', async (event) => {
     return;
   }
   const filterButton = target.closest('[data-filter]');
-  if (filterButton) return navigate({ [filterButton.dataset.filter]: filterButton.dataset.value, id: null, sub: null, month: null }, { replace: true });
+  if (filterButton)
+    return navigate(
+      {
+        [filterButton.dataset.filter]: filterButton.dataset.value,
+        id: null,
+        sub: null,
+        month: null,
+      },
+      { replace: true },
+    );
   if (target.closest('[data-close]')) return navigate(closedDrawer());
   const shareOpen = target.closest('[data-share-open]');
-  if (shareOpen) return navigate({ id: shareOpen.dataset.shareOpen, month: shareOpen.dataset.shareMonth ?? null });
+  if (shareOpen)
+    return navigate({
+      id: shareOpen.dataset.shareOpen,
+      month: shareOpen.dataset.shareMonth ?? null,
+    });
   const shareMark = target.closest('[data-share-mark]');
   if (shareMark) return toggleShareMark(shareMark);
-  const sharePick = target.closest('[data-share-pick]');
+  const sharePick = target.closest('[data-share-src]');
   if (sharePick) return pickShareSource(sharePick);
+  const shareView = target.closest('[data-share-view]');
+  if (shareView) {
+    setDrawerView(shareView.dataset.shareView);
+    return render();
+  }
   const periodFilter = target.closest('[data-share-period-filter]');
-  if (periodFilter) return navigate({ [periodFilter.dataset.sharePeriodFilter]: toggledPeriodFilter({ name: periodFilter.dataset.sharePeriodFilter, value: periodFilter.dataset.value }) }, { replace: true });
-  if (target.closest('[data-share-period-reset]')) return navigate({ years: null, mons: null }, { replace: true });
+  if (periodFilter)
+    return navigate(
+      {
+        [periodFilter.dataset.sharePeriodFilter]: toggledPeriodFilter({
+          name: periodFilter.dataset.sharePeriodFilter,
+          value: periodFilter.dataset.value,
+        }),
+      },
+      { replace: true },
+    );
+  if (target.closest('[data-share-period-reset]'))
+    return navigate({ years: null, mons: null }, { replace: true });
   const shareSource = target.closest('[data-share-source]');
-  if (shareSource) return navigate({ src: toggledSources(shareSource.dataset.shareSource) }, { replace: true });
+  if (shareSource)
+    return navigate({ src: toggledSources(shareSource.dataset.shareSource) }, { replace: true });
   const shareToggle = target.closest('[data-share-toggle]');
-  if (shareToggle) return navigate({ [shareToggle.dataset.shareToggle]: shareToggle.getAttribute('aria-pressed') === 'true' ? null : '1' }, { replace: true });
+  if (shareToggle)
+    return navigate(
+      {
+        [shareToggle.dataset.shareToggle]:
+          shareToggle.getAttribute('aria-pressed') === 'true' ? null : '1',
+      },
+      { replace: true },
+    );
   const collectionStatus = target.closest('[data-collection-status]');
-  if (collectionStatus) return saveCollection(collectionStatus, { status: collectionStatus.dataset.collectionStatus }, 'Статус сохранён');
+  if (collectionStatus)
+    return saveCollection(
+      collectionStatus,
+      { status: collectionStatus.dataset.collectionStatus },
+      'Статус сохранён',
+    );
   const collectionToggle = target.closest('[data-collection-toggle]');
-  if (collectionToggle) return saveCollection(collectionToggle, { [collectionToggle.dataset.collectionToggle]: collectionToggle.getAttribute('aria-pressed') !== 'true' }, 'Сохранено');
+  if (collectionToggle)
+    return saveCollection(
+      collectionToggle,
+      {
+        [collectionToggle.dataset.collectionToggle]:
+          collectionToggle.getAttribute('aria-pressed') !== 'true',
+      },
+      'Сохранено',
+    );
   const peopleChip = target.closest('[data-people]');
   if (peopleChip) return navigate({ people: peopleChip.dataset.people }, { replace: true });
   const expelButton = target.closest('[data-expel]');
   if (expelButton) {
-    return confirmDialog({ text: expelText(expelButton.dataset.name, 0).replace('Сейчас он ни в одном не состоит, но войти уже не сможет. ', ''), confirmLabel: 'Выгнать отовсюду', cancelLabel: 'Отмена' })
-      .then((agreed) => agreed && mutate(expelButton, '/api/member/expel', { id: Number(expelButton.dataset.expel) }, expelDone));
+    return confirmDialog({
+      text: expelText(expelButton.dataset.name, 0).replace(
+        'Сейчас он ни в одном не состоит, но войти уже не сможет. ',
+        '',
+      ),
+      confirmLabel: 'Выгнать отовсюду',
+      cancelLabel: 'Отмена',
+    }).then(
+      (agreed) =>
+        agreed &&
+        mutate(
+          expelButton,
+          '/api/member/expel',
+          { id: Number(expelButton.dataset.expel) },
+          expelDone,
+        ),
+    );
   }
   const guestRemove = target.closest('[data-guest-remove]');
   if (guestRemove) {
@@ -1001,16 +1499,38 @@ document.addEventListener('click', async (event) => {
       text: 'Забрать право войти? Новый ключ человек взять не сможет. Если он уже в канале, из канала это его не уберёт: выгоняет админ канала.',
       confirmLabel: 'Забрать',
       cancelLabel: 'Отмена',
-    }).then((agreed) => agreed && mutate(guestRemove, '/api/collection/guest', { id: Number(params().get('id')), userId: Number(guestRemove.dataset.guestRemove), on: false }, 'Право войти забрано'));
+    }).then(
+      (agreed) =>
+        agreed &&
+        mutate(
+          guestRemove,
+          '/api/collection/guest',
+          {
+            id: Number(params().get('id')),
+            userId: Number(guestRemove.dataset.guestRemove),
+            on: false,
+          },
+          'Право войти забрано',
+        ),
+    );
   }
   const collectionFill = target.closest('[data-collection-fill]');
   if (collectionFill) {
     const on = collectionFill.getAttribute('aria-pressed') !== 'true';
     const period = collectionFill.dataset.collectionFill;
-    return mutate(collectionFill, '/api/collection/fill', { id: Number(params().get('id')), periods: [period], on }, on ? `В очереди: ${periodLabel(period)}` : 'Снято с очереди');
+    return mutate(
+      collectionFill,
+      '/api/collection/fill',
+      { id: Number(params().get('id')), periods: [period], on },
+      on ? `В очереди: ${periodLabel(period)}` : 'Снято с очереди',
+    );
   }
   const releaseTier = target.closest('[data-release-tier]');
-  if (releaseTier) return navigate({ tier: releaseTier.dataset.releaseTier === 'all' ? null : releaseTier.dataset.releaseTier }, { replace: true });
+  if (releaseTier)
+    return navigate(
+      { tier: releaseTier.dataset.releaseTier === 'all' ? null : releaseTier.dataset.releaseTier },
+      { replace: true },
+    );
   const releaseMonth = target.closest('[data-release-month]');
   if (releaseMonth) {
     // Последний месяц раскрыт сам: его сворачивание помним отдельной меткой.
@@ -1022,16 +1542,28 @@ document.addEventListener('click', async (event) => {
     if (!expanded) state.releaseMonths.add(period);
     else if (period === latest) state.releaseMonths.add(`-${period}`);
     const data = cache.get('/api/releases');
-    if (data) patch(document.getElementById('releases-table'), releasesTable(data, state.releaseMonths));
+    if (data)
+      patch(document.getElementById('releases-table'), releasesTable(data, state.releaseMonths));
     return;
   }
   const closureRemove = target.closest('[data-closure-remove]');
-  if (closureRemove) return mutate(closureRemove, '/api/collection/closure', { id: Number(params().get('id')), remove: Number(closureRemove.dataset.closureRemove) }, 'Перерыв убран');
+  if (closureRemove)
+    return mutate(
+      closureRemove,
+      '/api/collection/closure',
+      { id: Number(params().get('id')), remove: Number(closureRemove.dataset.closureRemove) },
+      'Перерыв убран',
+    );
   const collectionSkip = target.closest('[data-collection-skip]');
   if (collectionSkip) {
     const on = collectionSkip.getAttribute('aria-pressed') !== 'true';
     const period = collectionSkip.dataset.collectionSkip;
-    return mutate(collectionSkip, '/api/collection/skip', { id: Number(params().get('id')), period, on }, on ? `Отмечено: в месяце «${periodLabel(period)}» релиза не было` : 'Пометка снята');
+    return mutate(
+      collectionSkip,
+      '/api/collection/skip',
+      { id: Number(params().get('id')), period, on },
+      on ? `Отмечено: в месяце «${periodLabel(period)}» релиза не было` : 'Пометка снята',
+    );
   }
   const subButton = target.closest('[data-sub]');
   if (subButton) return navigate({ sub: subButton.dataset.sub }, { replace: true });
@@ -1048,11 +1580,25 @@ document.addEventListener('click', async (event) => {
     return render();
   }
   const deskRow = target.closest('[data-open-tab]');
-  if (deskRow) return navigate({ tab: deskRow.dataset.openTab, id: deskRow.dataset.openId, status: null, sub: null });
+  if (deskRow)
+    return navigate({
+      tab: deskRow.dataset.openTab,
+      id: deskRow.dataset.openId,
+      status: null,
+      sub: null,
+    });
   const journalRow = target.closest('[data-journal-target]');
   if (journalRow && !target.closest('button, a')) {
     const tab = JOURNAL_TABS[journalRow.dataset.journalTarget];
-    if (tab) navigate({ tab, id: journalRow.dataset.journalId, sub: null, kind: null, filter: null, status: null });
+    if (tab)
+      navigate({
+        tab,
+        id: journalRow.dataset.journalId,
+        sub: null,
+        kind: null,
+        filter: null,
+        status: null,
+      });
     return;
   }
   const row = target.closest('[data-open-id]');
@@ -1086,7 +1632,8 @@ document.addEventListener('input', (event) => {
     else next.delete('q');
     history.replaceState(null, '', `?${next}`);
     const data = cache.get('/api/releases');
-    if (data) patch(document.getElementById('releases-table'), releasesTable(data, state.releaseMonths));
+    if (data)
+      patch(document.getElementById('releases-table'), releasesTable(data, state.releaseMonths));
     return;
   }
   if (event.target.id === 'collection-search') {
@@ -1113,14 +1660,24 @@ document.addEventListener('change', (event) => {
     return navigate({ month: event.target.value.replace('-', '_') }, { replace: true });
   }
   if (event.target.dataset?.planResponsible) {
-    return mutate(null, '/api/plan/update', { id: Number(event.target.dataset.planResponsible), responsible: event.target.value }, 'Ответственный сохранён');
+    return mutate(
+      null,
+      '/api/plan/update',
+      { id: Number(event.target.dataset.planResponsible), responsible: event.target.value },
+      'Ответственный сохранён',
+    );
   }
   if (event.target.id === 'cover-file') pickCoverFile(event.target);
-  const numberField = { 'collection-price': 'priceStars', 'collection-price-rub': 'priceRub', 'collection-seats': 'seatLimit' }[event.target.id];
+  const numberField = {
+    'collection-price': 'priceStars',
+    'collection-price-rub': 'priceRub',
+    'collection-seats': 'seatLimit',
+  }[event.target.id];
   if (numberField) {
     const field = numberField;
     const value = event.target.value.trim() === '' ? null : Number(event.target.value);
-    if (value !== null && (!Number.isInteger(value) || value < 1)) return toast('Нужно целое число больше нуля или пустое поле', 'danger');
+    if (value !== null && (!Number.isInteger(value) || value < 1))
+      return toast('Нужно целое число больше нуля или пустое поле', 'danger');
     const done = {
       priceStars: value ? `Цена сохранена: ${value} звёзд` : 'Продажа за звёзды выключена',
       priceRub: value ? `Цена в рублях сохранена: ${rub(value)}` : 'Продажа за рубли выключена',
@@ -1128,8 +1685,19 @@ document.addEventListener('change', (event) => {
     };
     saveCollection(null, { [field]: value }, done[field]);
   }
-  if (event.target.id === 'collection-archivist') saveCollection(null, { archivist: event.target.value.trim() || null }, 'Архивариус сохранён');
-  if (event.target.id === 'collection-aliases') saveCollection(null, { aliases: event.target.value.split(',').map((name) => name.trim()).filter(Boolean) }, 'Имена сохранены: агент сверит их с логовом в ближайший час');
+  if (event.target.id === 'collection-archivist')
+    saveCollection(null, { archivist: event.target.value.trim() || null }, 'Архивариус сохранён');
+  if (event.target.id === 'collection-aliases')
+    saveCollection(
+      null,
+      {
+        aliases: event.target.value
+          .split(',')
+          .map((name) => name.trim())
+          .filter(Boolean),
+      },
+      'Имена сохранены: агент сверит их с логовом в ближайший час',
+    );
 });
 
 document.addEventListener('keydown', (event) => {
@@ -1195,7 +1763,13 @@ async function start() {
   render();
   setInterval(async () => {
     // Открытую форму или выпадающий список не трогаем: фоновое обновление стёрло бы ввод.
-    if (document.hidden || !state.me || document.querySelector('.ops-pop:not([hidden]), dialog[open]') || drawer.contains(document.activeElement)) return;
+    if (
+      document.hidden ||
+      !state.me ||
+      document.querySelector('.ops-pop:not([hidden]), dialog[open]') ||
+      drawer.contains(document.activeElement)
+    )
+      return;
     invalidate();
     await refreshCounts();
     render();

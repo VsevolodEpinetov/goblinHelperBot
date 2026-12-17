@@ -580,25 +580,103 @@ label.ops-btn {
   color: var(--text3);
   overflow-wrap: anywhere;
 }
-.share-source-line {
+.share-months {
   display: flex;
-  align-items: baseline;
-  gap: 8px;
-  white-space: nowrap;
+  flex-direction: column;
 }
-.share-sample {
-  margin: 0 0 6px 60px;
-}
-.share-source-line > .share-source {
-  width: 52px;
-  flex: none;
-}
-.cols-share-months {
-  --cols: 104px minmax(0, 1fr) 200px;
-}
-.share-state {
+.share-mrow {
   display: grid;
+  gap: 4px;
+  padding: 10px 0;
+  border-bottom: 1px solid var(--line);
+}
+.share-mrow.is-selected {
+  box-shadow: inset 2px 0 0 var(--accent);
+  padding-left: 10px;
+}
+.share-mrow.is-empty {
+  color: var(--text3);
+}
+.share-mrow-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.share-mrow-state {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 8px;
+}
+.share-mrow-src,
+.share-pick {
+  display: grid;
+  grid-template-columns: 52px auto minmax(0, 1fr);
+  gap: 8px;
+  align-items: baseline;
+  font-size: var(--fs-s);
+  min-width: 0;
+}
+.share-mrow-file {
+  font: var(--fs-xs) var(--mono);
+  color: var(--text3);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.share-mrow-cap {
+  font-size: var(--fs-xs);
+  margin-top: 2px;
+}
+.share-pick {
+  all: unset;
+  display: grid;
+  grid-template-columns: 12px 52px auto minmax(0, 1fr) auto;
+  gap: 8px;
+  align-items: center;
+  font-size: var(--fs-s);
+  padding: 5px 8px;
+  border-radius: var(--r-s);
+  box-shadow: inset 0 0 0 1px var(--line);
+  cursor: pointer;
+  min-width: 0;
+}
+.share-pick:hover {
+  background: var(--line2);
+}
+.share-pick[aria-pressed='true'] {
+  background: var(--accent-bg);
+  box-shadow: inset 0 0 0 1px var(--accent);
+}
+.share-pick:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+.share-pick[aria-busy='true'] {
+  opacity: 0.6;
+}
+.share-pick-dot {
+  width: 12px;
+  height: 12px;
+  border-radius: 50%;
+  box-shadow: inset 0 0 0 1.5px var(--text3);
+}
+.share-pick[aria-pressed='true'] .share-pick-dot {
+  box-shadow: inset 0 0 0 4px var(--accent);
+}
+.share-pick-tag {
+  font-size: var(--fs-xs);
+}
+.share-mrow-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
   gap: 6px;
+  margin-top: 4px;
+}
+.share-mrow-actions > .t3 {
+  font-size: var(--fs-xs);
 }
 .share-marks {
   display: flex;
@@ -612,10 +690,6 @@ label.ops-btn {
 }
 .share-cell.is-marked {
   box-shadow: inset 0 0 0 2px var(--text);
-}
-.cols-share-months .ops-tr {
-  align-items: start;
-  padding-inline: 8px;
 }
 .share-area.is-list {
   padding: 16px 24px 28px;

@@ -44,6 +44,8 @@ export interface SetMarkInput {
   period: string;
   tier: MarkTier;
   on: boolean;
+  /** Откуда брать архив; null или пусто — самый полный. Ставится вместе с пометкой. */
+  source?: MarkSource | null;
 }
 
 export async function setSharingMark(input: SetMarkInput): Promise<SharingMark[]> {
@@ -51,15 +53,29 @@ export async function setSharingMark(input: SetMarkInput): Promise<SharingMark[]
   const existing: MarkRow | undefined = await db('sharing_marks').where(key).first();
   if (input.on) {
     if (existing && existing.status !== 'failed') return listSharingMarks();
+    const source = input.source !== undefined ? input.source : (existing?.source ?? null);
     await db('sharing_marks')
-      .insert({ ...key, status: 'queued', note: null, created_by: input.actorId })
+      .insert({ ...key, status: 'queued', note: null, source, created_by: input.actorId })
       .onConflict(['studio', 'period', 'tier'])
-      .merge({ status: 'queued', note: null, created_by: input.actorId, updated_at: db.fn.now() });
+      .merge({
+        status: 'queued',
+        note: null,
+        source,
+        created_by: input.actorId,
+        updated_at: db.fn.now(),
+      });
+    // One month is built from one archive: the other open marks of the month follow the choice.
+    if (input.source !== undefined)
+      await db('sharing_marks')
+        .where({ studio: input.studio, period: input.period })
+        .whereNot('tier', input.tier)
+        .whereIn('status', [...REMOVABLE])
+        .update({ source, updated_at: db.fn.now() });
     await recordAudit({
       actorId: input.actorId,
       kind: 'sharing',
       action: 'sharing.mark',
-      detail: key,
+      detail: { ...key, source },
     });
     return listSharingMarks();
   }

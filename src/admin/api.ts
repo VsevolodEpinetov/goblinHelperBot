@@ -578,6 +578,7 @@ export function buildRoutes(): Record<string, Handler> {
           period: z.string().regex(/^\d{4}_(0[1-9]|1[0-2])$/),
           tier: z.enum(MARK_TIERS),
           on: z.boolean(),
+          source: z.enum(MARK_SOURCES).nullable().optional(),
         }),
         ctx.body,
       );
