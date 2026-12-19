@@ -460,3 +460,23 @@ button.pick { display: block; width: 100%; border: 0; text-align: left; color: i
 .segmented--wide button { flex: 1; min-width: 0; padding: 11px 2px; cursor: pointer; white-space: nowrap; }
 .row__initials { font-family: var(--display); font-style: italic; font-size: 17px; color: var(--ink-dim); }
 .viewlist__wait { display: grid; place-items: center; padding: 28px 0; }
+
+/* Кикстартеры: вкладки «Каталог / Мои», действие кнопкой в строке, карточка с обложкой. */
+.ks { cursor: pointer; }
+.ks__body { flex: 1; min-width: 0; }
+.ks__name { overflow: hidden; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; }
+.ks__art--cover { object-fit: cover; display: block; }
+.ks__art.picture--empty { background: radial-gradient(circle at 50% 30%, #2b3b2c, #0e130f); }
+.ks__scroll { margin-top: 4px; font-family: var(--mono); font-size: 10px; letter-spacing: 0.08em; text-transform: uppercase; }
+.ks__scroll--common { color: var(--q-common); }
+.ks__scroll--rare { color: var(--q-rare); }
+.ks__go { flex: none; min-height: 40px; padding: 0 12px; background: none; border: 1.5px solid var(--line-hi); color: var(--gold); font-family: var(--display); font-size: 16px; white-space: nowrap; cursor: pointer; -webkit-tap-highlight-color: transparent; }
+.ks__go:active { background: var(--line-hi); }
+.ks__go--send { color: var(--ink); font-family: var(--mono); font-size: 10px; letter-spacing: 0.1em; text-transform: uppercase; }
+.kscard__cover { display: block; width: 100%; aspect-ratio: 16 / 9; object-fit: cover; border: 1.5px solid var(--line-hi); margin-bottom: 12px; }
+.kscard__cover.picture--empty { display: none; }
+.kscard__name { font-family: var(--display); font-style: italic; font-size: 24px; line-height: 1.1; }
+.kscard__price { margin: 10px 0 4px; }
+.kscard__link { display: inline-flex; align-items: center; justify-content: center; gap: 6px; }
+/* Обложки кампаний широкие: квадрат срезал бы им края с названием. */
+.ks__art { width: 76px; }

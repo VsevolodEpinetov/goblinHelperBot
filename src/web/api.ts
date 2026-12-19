@@ -634,6 +634,9 @@ export function buildRoutes(
               creator: card.creator,
               cost: card.cost,
               owned: card.owned,
+              cover: card.cover,
+              link: card.link,
+              files: card.files,
               // Какой свиток уйдёт, если выкупать сейчас; null — нечем.
               scroll: choice.ok ? choice.kind : null,
               // Каким свитком берётся в принципе — видно и без свитков на руках.

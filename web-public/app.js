@@ -557,6 +557,12 @@
     else window.open(url, '_blank');
   }
 
+  // Сайт вне телеграма: openTelegramLink принимает только t.me и на чужом адресе падает.
+  function openOutside(url) {
+    if (tg && tg.openLink) tg.openLink(url);
+    else window.open(url, '_blank');
+  }
+
   // Поле поиска над списком карточек: card = { hay, node }.
   function listSearch(cards, options) {
     var empty = el('div', { class: 'hint', text: options.empty, hidden: '' });
@@ -1485,56 +1491,22 @@
 
   // ---------- кикстартеры ------------------------------------------------
 
-  function renderKickstarters() {
-    show(el('div', { class: 'center' }, [el('div', {}, [el('div', { class: 'spinner' })])]));
-    api('/api/kickstarters').then(function (data) {
-      var items = data.items || [];
-      if (items.length === 0) {
-        show(el('div', { class: 'stack' }, [message('Пусто', 'Открытых кикстартеров пока нет.')]));
-        return renderNav();
-      }
-      var rows = items.map(function (ks) {
-        var right = ks.owned
-          ? el('span', { class: 'stencil stencil--own', text: 'выкуплен' })
-          : el('div', { class: 'row__right' }, [
-              el('div', { class: 'price price--sm', text: stars(ks.cost) }),
-              ks.scroll
-                ? el('span', {
-                    class: 'stencil',
-                    style: 'border-color:var(--q-' + ks.scroll + ');color:var(--q-' + ks.scroll + ')',
-                    text: ks.scroll === 'rare' ? 'редкий свиток' : 'простой свиток',
-                  })
-                : null,
-            ]);
-        return el('div', {
-          class: 'ks cut-s',
-          onclick: function () {
-            if (ks.owned) resendFiles(ks);
-            else chooseKickstarterPayment(ks);
-          },
-        }, [
-          el('div', { class: 'ks__art' }, [el('u')]),
-          el('div', {}, [
-            el('div', { class: 'ks__name', text: ks.name }),
-            el('div', { class: 'ks__sub', text: ks.creator || 'студия' }),
-          ]),
-          right,
-        ]);
-      });
+  var KS_PAGE = 30;
+  var FILES = ['файл', 'файла', 'файлов'];
 
-      show(el('div', { class: 'stack' }, [
-        el('div', { class: 'panel cut' }, [
-          el('div', { class: 'panel__in' }, [
-            el('div', { class: 'panel__head' }, [
-              el('b', { text: 'Открыты к выкупу' }),
-              el('span', { text: count(data.scrolls.common + data.scrolls.rare, ['свиток', 'свитка', 'свитков']) }),
-            ]),
-            el('div', { class: 'stack' }, rows),
-          ]),
-        ]),
-        el('div', { class: 'hint', text: 'Файлы приходят в личку от бота. Нажми на выкупленный — пришлю ещё раз.' }),
-      ]));
-      renderNav();
+  function scrollWord(kind) {
+    return kind === 'rare' ? 'редкий свиток' : 'простой свиток';
+  }
+
+  // Список перечитывается с сервера: после выкупа кикстартер переезжает из каталога в «Мои».
+  function renderKickstarters() {
+    state.tab = 'kickstarters';
+    busy('Несу список…');
+    renderNav();
+    api('/api/kickstarters').then(function (data) {
+      if (state.tab !== 'kickstarters') return;
+      state.ks = { data: data, view: (state.ks && state.ks.view) || 'catalog', query: '', shown: KS_PAGE };
+      drawKickstarters();
     }).catch(function (err) {
       var text = err && err.message === 'locked'
         ? 'Кикстартеры откроются после оплаты текущего месяца.'
@@ -1542,6 +1514,191 @@
       show(el('div', { class: 'stack' }, [message('Кикстартеры', text)]));
       renderNav();
     });
+  }
+
+  function goKickstarters() {
+    state.tab = 'kickstarters';
+    drawKickstarters();
+    window.scrollTo(0, state.ks.scrollY || 0);
+  }
+
+  function kickstarterRow(ks) {
+    var action = ks.owned
+      ? el('button', {
+          class: 'ks__go ks__go--send', type: 'button', text: 'Прислать файлы',
+          onclick: function (event) { event.stopPropagation(); resendFiles(ks); },
+        })
+      : el('button', {
+          class: 'ks__go', type: 'button', text: stars(ks.cost), 'aria-label': 'Выкупить за ' + stars(ks.cost),
+          onclick: function (event) { event.stopPropagation(); chooseKickstarterPayment(ks); },
+        });
+    return el('div', { class: 'ks cut-s', role: 'button', tabindex: '0', onclick: function () { openKickstarter(ks); } }, [
+      ks.cover ? picture(ks.cover, 'ks__art ks__art--cover') : el('div', { class: 'ks__art' }, [el('u')]),
+      el('div', { class: 'ks__body' }, [
+        el('div', { class: 'ks__name', text: ks.name }),
+        ks.creator ? el('div', { class: 'ks__sub', text: ks.creator }) : null,
+        !ks.owned && ks.scroll ? el('div', { class: 'ks__scroll ks__scroll--' + ks.scroll, text: 'хватит свитка: ' + (ks.scroll === 'rare' ? 'редкий' : 'простой') }) : null,
+      ]),
+      action,
+    ]);
+  }
+
+  function drawKickstarters() {
+    var view = state.ks;
+    var all = view.data.items || [];
+    var mine = all.filter(function (ks) { return ks.owned; });
+    var catalog = all.filter(function (ks) { return !ks.owned; });
+    if (all.length === 0) {
+      show(el('div', { class: 'stack' }, [message('Пусто', 'Открытых кикстартеров пока нет.')]));
+      return renderNav();
+    }
+
+    var list = el('div', { class: 'stack' });
+    function fill() {
+      var pool = view.view === 'mine' ? mine : catalog;
+      var needle = view.query.trim().toLowerCase();
+      var found = needle
+        ? pool.filter(function (ks) { return (ks.name + ' ' + (ks.creator || '')).toLowerCase().indexOf(needle) !== -1; })
+        : pool;
+      var nodes = found.slice(0, view.shown).map(kickstarterRow);
+      if (found.length === 0) {
+        nodes.push(el('div', { class: 'hint', text: needle
+          ? 'Ничего не нашлось.'
+          : view.view === 'mine' ? 'Пока ничего не выкуплено. Выкупленные лягут сюда, файлы можно будет запросить ещё раз.' : 'Всё, что было в каталоге, уже твоё.' }));
+      }
+      if (found.length > view.shown) {
+        nodes.push(el('button', {
+          class: 'btn btn--ghost btn--sm cut-s', type: 'button', text: 'Показать ещё ' + Math.min(KS_PAGE, found.length - view.shown),
+          onclick: function () { view.shown += KS_PAGE; fill(); },
+        }));
+      }
+      list.replaceChildren.apply(list, nodes);
+    }
+
+    var input = el('input', {
+      class: 'seek', type: 'search', 'aria-label': 'Найти кикстартер',
+      placeholder: view.view === 'mine' ? 'Найти среди своих' : 'Найти кикстартер или студию',
+      autocomplete: 'off', enterkeyhint: 'search',
+      oninput: function () { view.query = input.value; view.shown = KS_PAGE; fill(); },
+    });
+    input.value = view.query;
+
+    var tabs = [
+      { id: 'catalog', label: 'Каталог · ' + catalog.length },
+      { id: 'mine', label: 'Мои · ' + mine.length },
+    ];
+    var scrolls = view.data.scrolls.common + view.data.scrolls.rare;
+    show(el('div', { class: 'stack' }, [
+      el('div', { class: 'panel__head', style: 'padding:0 2px' }, [
+        el('b', { text: 'Кикстартеры' }),
+        el('span', { text: count(scrolls, ['свиток', 'свитка', 'свитков']) }),
+      ]),
+      el('div', { class: 'segmented segmented--wide', role: 'tablist' }, tabs.map(function (tab) {
+        return el('button', {
+          type: 'button', role: 'tab', 'aria-selected': tab.id === view.view ? 'true' : 'false', text: tab.label,
+          onclick: function () {
+            if (view.view === tab.id) return;
+            haptic('select');
+            view.view = tab.id;
+            view.query = '';
+            view.shown = KS_PAGE;
+            drawKickstarters();
+          },
+        });
+      })),
+      input,
+      list,
+    ]));
+    fill();
+    renderNav();
+  }
+
+  // Карточка: что это за кикстартер, сколько в нём файлов и чем его взять.
+  function openKickstarter(ks) {
+    state.ks.scrollY = window.scrollY;
+    state.tab = 'kickstarter';
+    window.scrollTo(0, 0);
+
+    var facts = [
+      ks.files > 0 ? count(ks.files, FILES) + ' — придут в личку от бота' : 'Файлов старейшина ещё не приложил',
+    ];
+    if (ks.owned) facts.push('Уже твой: файлы можно запросить сколько угодно раз');
+    else if (ks.scroll) facts.push('Можно отдать ' + scrollWord(ks.scroll) + ' вместо звёзд');
+    else if (ks.needs) facts.push('Берётся и свитком: нужен ' + (ks.needs === 'rare' ? 'редкий' : 'простой или редкий'));
+
+    var mainText = ks.owned ? 'Прислать файлы' : 'Выкупить за ' + stars(ks.cost);
+    var mainAction = ks.owned
+      ? function () { resendFiles(ks); }
+      : function () { payKickstarter(ks); };
+
+    var nodes = [
+      el('div', { class: 'panel cut' }, [
+        el('div', { class: 'panel__in' }, [
+          ks.cover ? picture(ks.cover, 'kscard__cover') : null,
+          el('div', { class: 'kscard__name', text: ks.name }),
+          ks.creator ? el('div', { class: 'ks__sub', text: ks.creator }) : null,
+          ks.owned ? null : el('div', { class: 'price kscard__price', text: stars(ks.cost) }),
+        ].concat(facts.map(function (line) {
+          return el('div', { class: 'pick__prop' }, [el('u', { text: '+' }), el('span', { text: line })]);
+        }))),
+      ]),
+    ];
+    var native = setMain({ text: mainText, onClick: mainAction });
+    if (!native) nodes.push(el('button', { class: 'btn cut-s', type: 'button', text: mainText, onclick: mainAction }));
+    if (!ks.owned && ks.scroll) {
+      nodes.push(el('button', {
+        class: 'btn btn--ghost btn--sm cut-s', type: 'button', text: 'Отдать ' + scrollWord(ks.scroll),
+        onclick: function () { confirmScroll(ks); },
+      }));
+    }
+    if (ks.link) {
+      nodes.push(el('button', {
+        class: 'btn btn--ghost btn--sm cut-s kscard__link', type: 'button',
+        onclick: function () { openOutside(ks.link); },
+      }, [el('span', { text: 'Страница кампании' }), outIcon()]));
+    }
+    var back = backFallback('« Назад к списку', goKickstarters);
+    if (back) nodes.push(back);
+
+    // show() сбрасывает кнопки телеграма: свои ставим заново после него.
+    show(el('div', { class: 'stack' }, nodes));
+    setBack(goKickstarters);
+    setMain({ text: mainText, onClick: mainAction });
+    hideNav();
+  }
+
+  function confirmScroll(ks) {
+    if (!tg) return;
+    tg.showConfirm('Отдать ' + scrollWord(ks.scroll) + ' за «' + ks.name + '»? Назад он не вернётся.', function (ok) {
+      if (ok) buyKickstarterWithScroll(ks);
+    });
+  }
+
+  // С карточки платят без лишнего вопроса: окно оплаты телеграма само спросит подтверждение.
+  function payKickstarter(ks) {
+    if (!tg || !tg.openInvoice) {
+      if (tg) tg.showAlert('Оплата звёздами доступна только из телеграма.');
+      return;
+    }
+    busy('Открываю оплату…');
+    api('/api/buy/kickstarter', { method: 'POST', body: { id: ks.id } })
+      .then(function (reply) {
+        tg.openInvoice(reply.url, function (status) {
+          if (status === 'paid') {
+            haptic('success');
+            tg.showAlert('Готово. Файлы придут в личку от бота.');
+            state.ks.view = 'mine';
+          } else if (status === 'failed') {
+            haptic('error');
+            tg.showAlert('Оплата не прошла. Попробуй ещё раз.');
+          }
+          renderKickstarters();
+        });
+      })
+      .catch(function (err) {
+        alertError(err);
+        renderKickstarters();
+      });
   }
 
   // Свиток есть — гоблин выбирает, чем платить. Нет — сразу звёзды.
@@ -1827,7 +1984,7 @@
 
   // Месяц и рейды открываются из архивов — внутри них подсвечены «Архивы».
   function navSection() {
-    return { month: 'shelf', raids: 'shelf', raid: 'shelf', collection: 'collections' }[state.tab] || state.tab;
+    return { month: 'shelf', raids: 'shelf', raid: 'shelf', collection: 'collections', kickstarter: 'kickstarters' }[state.tab] || state.tab;
   }
 
   function tabButton(id, label) {
