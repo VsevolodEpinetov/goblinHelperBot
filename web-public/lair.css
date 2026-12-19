@@ -450,3 +450,13 @@ button.pick { display: block; width: 100%; border: 0; text-align: left; color: i
 /* --- каталог коллекций: один список с разделителями, а не стопка рамок ------ */
 .list { border: 1.5px solid var(--line); border-top: 0; background: var(--panel-2); }
 .list > .row { border: 0; border-top: 1.5px solid var(--line); background: transparent; }
+
+/* Чужими глазами: полоса под шапкой и экран выбора гоблина (видит только владелец). */
+.viewbar { flex: none; display: flex; align-items: center; gap: 10px; padding: 6px 8px 6px 15px; background: var(--panel); border-bottom: 1.5px solid var(--line-hi); font-size: 13px; color: var(--ink-dim); }
+.viewbar__who { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.viewbar__who b { color: var(--ink); font-weight: 600; }
+.viewbar button { flex: none; min-height: 32px; padding: 0 12px; background: none; border: 1.5px solid var(--line-hi); color: var(--ink); font-family: var(--mono); font-size: 10px; letter-spacing: 0.1em; text-transform: uppercase; cursor: pointer; -webkit-tap-highlight-color: transparent; }
+.viewbar button:active { background: var(--line-hi); }
+.segmented--wide button { flex: 1; min-width: 0; padding: 11px 2px; cursor: pointer; white-space: nowrap; }
+.row__initials { font-family: var(--display); font-style: italic; font-size: 17px; color: var(--ink-dim); }
+.viewlist__wait { display: grid; place-items: center; padding: 28px 0; }

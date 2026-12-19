@@ -1,4 +1,5 @@
 import { CHAT_XP_LIMITS } from '../core/middleware/xp-on-message';
+import { logger } from '../core/observability';
 import { db } from '../db/client';
 import { getKickstarterFiles, hasUserPurchased } from '../features/kickstarters/repo';
 import { purchaseWithScroll, XP_FOR_KICKSTARTER_PURCHASE } from '../features/kickstarters/service';
@@ -71,7 +72,15 @@ import {
   resolveLook,
   trophyCards,
 } from './look';
-import { claimInitData, createSession, readSession, touchSession, type Session } from './sessions';
+import {
+  claimInitData,
+  createSession,
+  readSession,
+  setSessionView,
+  touchSession,
+  type Session,
+} from './sessions';
+import { GOBLIN_KINDS, listGoblins, readViewTarget, type GoblinKind } from './view-as';
 
 const FRESH_DAYS = 7;
 
@@ -103,16 +112,67 @@ const doorReply = (reply: DoorReply): JsonReply =>
     ? { body: { url: reply.url } }
     : deny(reply.status, DOOR_STATUS[reply.status]);
 
-export function buildRoutes(botToken: string): Record<string, Handler> {
+/** Действия, которые не идут ни за чей счёт, поэтому открыты и при просмотре чужими глазами. */
+const OPEN_WHILE_VIEWING = new Set(['POST /api/auth', 'POST /api/view-as']);
+
+export function buildRoutes(
+  botToken: string,
+  viewerIds: ReadonlySet<number> = new Set(),
+): Record<string, Handler> {
   const secret = deriveSecret(botToken);
+
+  /** Право смотреть чужими глазами сверяется на каждом запросе: убрали из списка — режим гаснет. */
+  const isViewing = (session: Session): session is Session & { viewAs: number } =>
+    session.viewAs !== undefined && viewerIds.has(session.userId);
+
+  /** Сессия, в которой на месте вошедшего стоит тот, чьими глазами он смотрит. */
+  async function seenThrough(session: Session): Promise<Session> {
+    if (!isViewing(session)) return session;
+    const target = await readViewTarget(session.viewAs);
+    if (!target) return session;
+    return {
+      ...session,
+      userId: target.id,
+      username: target.username,
+      firstName: target.firstName,
+    };
+  }
 
   /** Общее начало защищённых маршрутов: сессия → свежие роли из базы. */
   async function withGoblin(bearer: string | undefined) {
-    const session = await readSession(bearer);
-    if (!session || !bearer) return null;
+    const viewer = await readSession(bearer);
+    if (!viewer || !bearer) return null;
     await touchSession(bearer);
+    const session = await seenThrough(viewer);
     const goblin = await readGoblin(session.userId);
-    return { session, goblin };
+    return { session, goblin, viewer };
+  }
+
+  /** Вошедший, которому можно смотреть чужими глазами; остальным этих маршрутов как бы нет. */
+  async function withViewer(bearer: string | undefined): Promise<Session | null> {
+    const viewer = await readSession(bearer);
+    if (!viewer || !bearer || !viewerIds.has(viewer.userId)) return null;
+    await touchSession(bearer);
+    return viewer;
+  }
+
+  /**
+   * Чужими глазами только смотрят: покупка, свиток или рейд ушли бы за счёт другого гоблина.
+   * Закрыто всё, что не перечислено в OPEN_WHILE_VIEWING, — новый POST закрыт по умолчанию.
+   */
+  function viewOnly(routes: Record<string, Handler>): Record<string, Handler> {
+    const guarded: Record<string, Handler> = {};
+    for (const [key, handler] of Object.entries(routes)) {
+      guarded[key] =
+        key.startsWith('GET ') || OPEN_WHILE_VIEWING.has(key)
+          ? handler
+          : async (ctx) => {
+              const session = await readSession(ctx.bearer);
+              if (session && isViewing(session)) return deny('view_only', 403);
+              return handler(ctx);
+            };
+    }
+    return guarded;
   }
 
   /** Кикстартеры и рейды — логово для своих: допущен и оплатил текущий месяц (Q32). */
@@ -158,7 +218,7 @@ export function buildRoutes(botToken: string): Record<string, Handler> {
     return !isHistoricalPeriod(parsePeriod(input.period), parsePeriod(currentPeriod()));
   }
 
-  return {
+  return viewOnly({
     /** Обмен подписи телеграма на сессию. Подпись одноразовая. */
     'POST /api/auth': async ({ body }) => {
       const initData =
@@ -186,6 +246,7 @@ export function buildRoutes(botToken: string): Record<string, Handler> {
         body: {
           token,
           ttl,
+          canViewAs: viewerIds.has(checked.user.id),
           goblin: {
             id: checked.user.id,
             name: checked.user.firstName ?? checked.user.username ?? 'гоблин',
@@ -200,10 +261,14 @@ export function buildRoutes(botToken: string): Record<string, Handler> {
     'GET /api/me': async ({ bearer }) => {
       const found = await withGoblin(bearer);
       if (!found) return deny('no_session');
-      const { session, goblin } = found;
+      const { session, goblin, viewer } = found;
 
       return {
         body: {
+          // Есть только у того, кому можно смотреть чужими глазами; active — смотрит ли сейчас.
+          viewAs: viewerIds.has(viewer.userId)
+            ? { active: session.userId !== viewer.userId }
+            : null,
           id: session.userId,
           name: session.firstName ?? session.username ?? 'гоблин',
           username: session.username ?? null,
@@ -225,6 +290,33 @@ export function buildRoutes(botToken: string): Record<string, Handler> {
           trophies: trophyCards(await readTrophyDates(session.userId)),
         },
       };
+    },
+
+    /** Кого можно выбрать: поиск по имени, нику и id, отбор по тому, как гоблин видит логово. */
+    'GET /api/view-as/goblins': async ({ bearer, url }) => {
+      const viewer = await withViewer(bearer);
+      if (!viewer) return deny('not_found', 404);
+      const kindRaw = url.searchParams.get('kind') ?? 'all';
+      const kind = GOBLIN_KINDS.find((known) => known === kindRaw) ?? ('all' satisfies GoblinKind);
+      const query = (url.searchParams.get('q') ?? '').slice(0, 64);
+      return { body: await listGoblins({ query, kind }) };
+    },
+
+    /** Выбрать, чьими глазами смотреть; пустой id — снова своими. */
+    'POST /api/view-as': async ({ bearer, body }) => {
+      const viewer = await withViewer(bearer);
+      if (!viewer || !bearer) return deny('not_found', 404);
+      const raw = readField(body, 'id');
+      if (raw === '') {
+        await setSessionView({ token: bearer, viewAs: null });
+        return { body: { viewing: null } };
+      }
+      const target = await readViewTarget(Number(raw));
+      if (!target) return deny('no_goblin', 404);
+      const own = target.id === viewer.userId;
+      await setSessionView({ token: bearer, viewAs: own ? null : target.id });
+      logger.info({ viewer: viewer.userId, target: target.id }, 'web: взгляд чужими глазами');
+      return { body: { viewing: own ? null : target.id } };
     },
 
     /** Облик: рамка из пройденных ступеней и до трёх заработанных печатей. */
@@ -727,7 +819,7 @@ export function buildRoutes(botToken: string): Record<string, Handler> {
         body: { result, raid: await readRaidOrThrow(member.session.userId, raidId) },
       };
     },
-  };
+  });
 }
 
 async function readRaidOrThrow(userId: number, raidId: number): Promise<RaidCard> {

@@ -9,6 +9,7 @@ import { buildRoutes } from './api';
 import { configureAvatars } from './avatars';
 import { loadBotIdentity } from './effects';
 import { startServer } from './http';
+import { parseViewerIds } from './view-as';
 
 /**
  * Веб-процесс логова: мини-апка и её API.
@@ -32,7 +33,7 @@ async function main(): Promise<void> {
   configureAvatars(MEDIA_DIR);
 
   const server = startServer({
-    routes: buildRoutes(cfg.botToken),
+    routes: buildRoutes(cfg.botToken, parseViewerIds(process.env.LAIR_VIEW_AS_IDS)),
     publicDir: PUBLIC_DIR,
     mediaDir: MEDIA_DIR,
     port: PORT,

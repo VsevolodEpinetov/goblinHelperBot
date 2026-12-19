@@ -27,6 +27,8 @@ export interface Session {
   firstName?: string;
   languageCode?: string;
   createdAt: string;
+  /** Чьими глазами владелец смотрит логово; сам вошедший остаётся в userId. */
+  viewAs?: number;
 }
 
 /** Токен не хранится целиком: в Redis лежит его отпечаток. */
@@ -74,6 +76,20 @@ export async function readSession(token: string | undefined): Promise<Session | 
   } catch {
     return null;
   }
+}
+
+/** Меняет, чьими глазами смотрит сессия; null — снова своими. */
+export async function setSessionView(input: {
+  token: string;
+  viewAs: number | null;
+}): Promise<boolean> {
+  const session = await readSession(input.token);
+  if (!session) return false;
+  const next: Session = { ...session, viewAs: input.viewAs ?? undefined };
+  await redis.set(sessionKey(fingerprint(input.token)), JSON.stringify(next), {
+    EX: SESSION_TTL_SECONDS,
+  });
+  return true;
 }
 
 /** Продлевает живую сессию, не выдавая новый токен. */

@@ -119,6 +119,8 @@
     no_raid: 'Этого рейда больше нет.',
     no_scrolls: 'Свитков в инвентаре не осталось.',
     too_many: 'Слишком часто. Подожди немного и повтори.',
+    view_only: 'Это просмотр чужими глазами: действия выключены.',
+    no_goblin: 'Такого гоблина в логове нет.',
   };
   var ERROR_FALLBACK = 'В логове что-то сломалось. Попробуй позже.';
 
@@ -875,6 +877,128 @@
 
   function drawRank() {
     rankSlot.textContent = state.me.approved ? (state.me.rank.title + ' · ' + state.me.rank.level) : 'чужак';
+    drawViewBar();
+  }
+
+  // ---------- чужими глазами ---------------------------------------------
+  // Только владельцу логова: сервер отдаёт список и переключает взгляд, действия при этом режет.
+
+  var VIEW_KINDS = [
+    { id: 'all', label: 'Все' },
+    { id: 'paid', label: 'Оплатили' },
+    { id: 'unpaid', label: 'Не оплатили' },
+    { id: 'outsider', label: 'Чужаки' },
+  ];
+  var VIEW_STATUS = { outsider: 'чужак', unpaid: 'месяц не оплачен', regular: 'обычный', plus: 'расширенный' };
+  var VIEW_SEARCH_DELAY_MS = 250;
+
+  // Полоса под шапкой, пока смотришь не своими глазами: чужой экран нельзя принять за свой.
+  function drawViewBar() {
+    var old = document.querySelector('.viewbar');
+    if (old) old.remove();
+    var viewing = state.me && state.me.viewAs && state.me.viewAs.active;
+    if (!viewing || state.tab === 'view') return;
+    var bar = el('div', { class: 'viewbar' }, [
+      el('span', { class: 'viewbar__who' }, [
+        document.createTextNode('Глазами: '),
+        el('b', { text: state.me.name }),
+      ]),
+      el('button', { type: 'button', text: 'Сменить', onclick: renderViewPicker }),
+    ]);
+    document.querySelector('.topbar').after(bar);
+  }
+
+  function goblinRow(goblin) {
+    var sub = [VIEW_STATUS[goblin.status], goblin.status === 'outsider' ? null : goblin.rankTitle + ' · ' + goblin.level,
+      goblin.username ? '@' + goblin.username : null].filter(Boolean).join(' · ');
+    return el('button', { class: 'row collection', type: 'button', onclick: function () { chooseView(goblin.id); } }, [
+      el('div', { class: 'row__thumb' }, [
+        goblin.avatar ? picture(goblin.avatar, 'row__img') : el('span', { class: 'row__initials', text: initialsOf(goblin.name) }),
+      ]),
+      el('div', { class: 'collection__title' }, [
+        el('div', { class: 'row__name', text: goblin.name }),
+        el('div', { class: 'row__sub', text: sub }),
+      ]),
+    ]);
+  }
+
+  function renderViewPicker() {
+    state.tab = 'view';
+    hideNav();
+    drawViewBar();
+    rankSlot.textContent = '…';
+    window.scrollTo(0, 0);
+
+    var kind = 'all';
+    var timer = null;
+    var asked = 0;
+    var list = el('div', { class: 'stack' });
+    var input = el('input', {
+      class: 'seek', type: 'search', placeholder: 'Имя, ник или id', 'aria-label': 'Найти гоблина',
+      autocomplete: 'off', enterkeyhint: 'search',
+      oninput: function () {
+        clearTimeout(timer);
+        timer = setTimeout(load, VIEW_SEARCH_DELAY_MS);
+      },
+    });
+    var kinds = el('div', { class: 'segmented segmented--wide', role: 'tablist' }, VIEW_KINDS.map(function (option) {
+      return el('button', {
+        type: 'button', role: 'tab', 'aria-selected': option.id === kind ? 'true' : 'false', text: option.label,
+        onclick: function () {
+          if (kind === option.id) return;
+          kind = option.id;
+          haptic('select');
+          [].forEach.call(kinds.children, function (button, index) {
+            button.setAttribute('aria-selected', VIEW_KINDS[index].id === kind ? 'true' : 'false');
+          });
+          load();
+        },
+      });
+    }));
+
+    function load() {
+      var mine = ++asked;
+      list.replaceChildren(el('div', { class: 'viewlist__wait' }, [el('div', { class: 'spinner' })]));
+      api('/api/view-as/goblins?kind=' + kind + '&q=' + encodeURIComponent(input.value.trim()))
+        .then(function (reply) {
+          // Ответ на прежний запрос приходит и после нового: показываем только последний.
+          if (mine !== asked || state.tab !== 'view') return;
+          if (reply.items.length === 0) {
+            return list.replaceChildren(el('div', { class: 'hint', text: 'Никого не нашлось.' }));
+          }
+          var nodes = [el('div', { class: 'list' }, reply.items.map(goblinRow))];
+          if (reply.total > reply.items.length) {
+            nodes.push(el('div', { class: 'hint', text: 'Показаны первые ' + reply.items.length + ' из ' + grouped(reply.total) + '. Уточни поиск.' }));
+          }
+          list.replaceChildren.apply(list, nodes);
+        })
+        .catch(function (err) {
+          if (mine !== asked || state.tab !== 'view') return;
+          list.replaceChildren(el('div', { class: 'hint', text: errorText(err) }));
+        });
+    }
+
+    show(el('div', { class: 'stack' }, [
+      el('div', { class: 'panel__head', style: 'padding:0 2px' }, [el('b', { text: 'Чьими глазами смотреть' })]),
+      el('button', { class: 'btn cut-s', type: 'button', text: 'Своими', onclick: function () { chooseView(null); } }),
+      el('div', { class: 'tape' }),
+      kinds,
+      input,
+      list,
+    ]));
+    load();
+  }
+
+  function chooseView(goblinId) {
+    haptic('select');
+    busy('Открываю логово…');
+    api('/api/view-as', { method: 'POST', body: { id: goblinId == null ? '' : goblinId } })
+      .then(function () { reload('Открываю логово…'); })
+      .catch(function (err) {
+        show(message('Не открылось', errorText(err), el('button', {
+          class: 'btn btn--ghost btn--sm cut-s', style: 'margin-top:18px', type: 'button', text: 'К списку', onclick: renderViewPicker,
+        })));
+      });
   }
 
   function renderShelf() {
@@ -1758,13 +1882,14 @@
     api('/api/auth', { method: 'POST', body: { initData: tg.initData } })
       .then(function (auth) {
         state.token = auth.token;
-        return Promise.all([api('/api/me'), api('/api/shelf')]);
-      })
-      .then(function (results) {
-        state.me = results[0];
-        state.shelf = results[1];
-        drawRank();
-        draw();
+        // Владелец сперва выбирает, чьими глазами смотреть; остальным — сразу логово.
+        if (auth.canViewAs) return renderViewPicker();
+        return Promise.all([api('/api/me'), api('/api/shelf')]).then(function (results) {
+          state.me = results[0];
+          state.shelf = results[1];
+          drawRank();
+          draw();
+        });
       })
       .catch(function (err) {
         show(message(
