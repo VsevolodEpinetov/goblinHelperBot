@@ -1565,6 +1565,8 @@ document.addEventListener('click', async (event) => {
       on ? `Отмечено: в месяце «${periodLabel(period)}» релиза не было` : 'Пометка снята',
     );
   }
+  const monthsChip = target.closest('[data-months]');
+  if (monthsChip) return navigate({ months: monthsChip.dataset.months }, { replace: true });
   const subButton = target.closest('[data-sub]');
   if (subButton) return navigate({ sub: subButton.dataset.sub }, { replace: true });
   const tierButton = target.closest('[data-grant-tier]');

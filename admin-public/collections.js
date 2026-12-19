@@ -74,8 +74,8 @@ function gapCell(collection) {
 
 const monthsCount = (count) => `${count} ${plural(count, ['месяц', 'месяца', 'месяцев'])}`;
 
-/** «Полная», «отстаёт на 3 месяца, с октября 2026», «пробелы: 2». */
-export function completenessBadge(collection) {
+/** «Полная», «отстаёт на 3 месяца», «пробелы: 2» — одна плашка, без строки подробностей. */
+function completenessStatus(collection) {
   const { state, lastHeld, behind, holes } = collection.completeness;
   if (state === 'unknown') return html`<span class="t3">в источниках не найдена</span>`;
   if (state === 'full') return html`<span class="ops-status ok">${icon('circle-check')}полная</span>`;
@@ -83,10 +83,16 @@ export function completenessBadge(collection) {
     return html`<span class="t3">${lastHeld ? `до ${periodLabel(lastHeld)}` : 'пустая'}</span>`;
   }
   if (state === 'behind') {
-    return html`<span class="ops-status warn" title="Не хватает: ${behind.map((period) => periodLabel(period)).join(', ')}">${icon('circle-alert')}отстаёт на ${monthsCount(behind.length)}</span>
-      <div class="ops-sub">${lastHeld ? `последний: ${periodLabel(lastHeld)}` : 'пока пустая'}${holes.length ? `, ещё пробелов ${holes.length}` : ''}</div>`;
+    return html`<span class="ops-status warn" title="Не хватает: ${behind.map((period) => periodLabel(period)).join(', ')}">${icon('circle-alert')}отстаёт на ${monthsCount(behind.length)}</span>`;
   }
   return html`<span class="ops-status warn" title="Пропущены: ${holes.map((period) => periodLabel(period)).join(', ')}">${icon('circle-alert')}пробелы: ${monthsCount(holes.length)}</span>`;
+}
+
+export function completenessBadge(collection) {
+  const { state, lastHeld, holes } = collection.completeness;
+  const detailed = state === 'behind' && TRACKED.has(collection.status);
+  return html`${completenessStatus(collection)}
+    ${detailed ? html`<div class="ops-sub">${lastHeld ? `последний: ${periodLabel(lastHeld)}` : 'пока пустая'}${holes.length ? `, ещё пробелов ${holes.length}` : ''}</div>` : ''}`;
 }
 
 export function collectionsTable(data) {
@@ -142,10 +148,8 @@ function buildBlock(collection) {
   const lairMonths = collection.months.filter((month) => month.lair).length;
   const scope = lairMonths
     ? `Агент заведёт канал и сложит в него ${lairMonths} ${plural(lairMonths, ['месяц', 'месяца', 'месяцев'])} этой студии из логова.`
-    : 'В логове релизов этой студии не найдено: проверь имена выше, иначе канал выйдет пустым.';
-  return html`<h3 class="section-title">Сборка агентом</h3>
-    <div class="ops-hint">${scope} Того, чего в логове нет, в коллекции не будет.</div>
-    <div class="ops-row">
+    : 'В логове релизов этой студии не найдено: проверь другие имена в настройках, иначе канал выйдет пустым.';
+  return html`<div class="ops-row">
       ${status === 'building'
         ? html`<span class="ops-status warn">${icon('hourglass')}агент собирает коллекцию</span>`
         : status === 'queued'
@@ -153,9 +157,9 @@ function buildBlock(collection) {
               <button class="ops-btn sm" data-action="collection-build-cancel">Снять</button>`
           : html`<button class="ops-btn primary" data-action="collection-build">${icon('bot')}Собрать агентом</button>`}
       ${status === 'failed' ? html`<span class="ops-status danger">${icon('circle-alert')}${collection.buildNote ?? 'не вышло'}</span>` : ''}
-    </div>`;
+    </div>
+    <div class="ops-hint">${scope}</div>`;
 }
-
 function fillCell({ collection, month }) {
   const fill = month.fill;
   if (month.packs.length) {
@@ -164,7 +168,7 @@ function fillCell({ collection, month }) {
   // Релиз был, просто в месяц логова его не залили: пометка «не было» тут неправда.
   if (!month.lair && month.inSources) return '';
   if (!month.lair) {
-    return html`<button type="button" class="ops-chip" data-collection-skip="${month.period}" aria-pressed="${String(month.skipped)}">Релиза не было</button>`;
+    return html`<button type="button" class="ops-chip" data-collection-skip="${month.period}" aria-pressed="${String(month.skipped)}" title="${SKIP_TITLE}">Релиза не было</button>`;
   }
   if (month.late) return html`<span class="t3" title="В коллекции уже лежат месяцы позже этого">по порядку не доложить</span>`;
   if (fill && (fill.status === 'copying' || fill.status === 'done')) {
@@ -198,128 +202,184 @@ function guestsBlock(collection) {
 }
 
 /** Месяц из `<input type="month">` (2026-11) в вид учёта (2026_11) и обратно. */
-const fromMonthInput = (value) => (value ? value.replace('-', '_') : null);
+export const fromMonthInput = (value) => (value ? value.replace('-', '_') : null);
 
 /** Перерывы студии: «закрыта с … по …» или «по сей день» вместо «релиза не было» помесячно. */
 function closuresBlock(collection) {
   const range = (closure) => (closure.to
     ? `${capital(periodLabel(closure.from))} — ${periodLabel(closure.to)}`
     : `С ${periodLabel(closure.from)} по сей день`);
-  return html`<h3 class="section-title">Перерывы студии</h3>
-    ${collection.closures.length
-      ? html`<div class="stack">${collection.closures.map((closure) => html`<div class="ops-line">
-          <span class="grow">${range(closure)}</span>
-          <button type="button" class="ops-btn ghost icon" data-closure-remove="${closure.id}" title="Убрать перерыв" aria-label="Убрать перерыв: ${range(closure)}">${icon('x')}</button>
-        </div>`)}</div>`
-      : ''}
-    <div class="closure-form">
-      <div class="ops-field"><label class="ops-label" for="closure-from">Закрыта с</label>
-        <label class="ops-input"><input id="closure-from" type="month" /></label></div>
-      <div class="ops-field"><label class="ops-label" for="closure-to">по</label>
-        <label class="ops-input"><input id="closure-to" type="month" /></label></div>
-      <button type="button" class="ops-btn" data-action="closure-add">${icon('plus')}Добавить перерыв</button>
+  const count = collection.closures.length;
+  return html`<details class="ops-more closure-more">
+    <summary>${icon('chevron-down')}Перерывы студии${count ? html` · ${count}` : ''}</summary>
+    <div class="stack">
+      ${collection.closures.map((closure) => html`<div class="ops-line">
+        <span class="grow">${range(closure)}</span>
+        <button type="button" class="ops-btn ghost icon" data-closure-remove="${closure.id}" title="Убрать перерыв" aria-label="Убрать перерыв: ${range(closure)}">${icon('x')}</button>
+      </div>`)}
+      <div class="closure-form">
+        <div class="ops-field"><label class="ops-label" for="closure-from">Закрыта с</label>
+          <label class="ops-input"><input id="closure-from" type="month" /></label></div>
+        <div class="ops-field"><label class="ops-label" for="closure-to">по</label>
+          <label class="ops-input"><input id="closure-to" type="month" /></label></div>
+        <button type="button" class="ops-btn" data-action="closure-add">${icon('plus')}Добавить перерыв</button>
+      </div>
+      <div class="ops-hint">Пустое «по» — закрыта по сей день.</div>
     </div>
-    <div class="ops-hint">Пустое «по» — студия закрыта по сей день. Месяцы перерыва докладка не ждёт, как и отмеченные «Релиза не было».</div>`;
+  </details>`;
 }
 
-export { fromMonthInput };
+const SKIP_TITLE = 'Студия в этом месяце ничего не выпускала: следующие месяцы не будут его ждать';
 
-function monthsBlock(collection) {
-  if (!collection.months.length) return html`<div class="ops-empty">${icon('calendar')}Ни в канале, ни в логове релизов этой студии не найдено</div>`;
-  const missing = collection.months.filter((month) => month.lair && !month.packs.length);
-  const free = missing.filter((month) => !month.late && (!month.fill || month.fill.status === 'failed'));
-  return html`<div class="ops-row">
-      <h3 class="section-title grow">Месяцы${missing.length ? html` · не хватает ${missing.length}` : ''}</h3>
-      ${collection.hasChannel && collection.canPost && free.length
-        ? html`<button class="ops-btn sm" data-action="collection-fill-all">${icon('plus')}Доложить все недостающие (${free.length})</button>`
-        : ''}
-    </div>
-    ${collection.hasChannel && !collection.canPost && missing.length
+const isGap = (collection, month) =>
+  collection.hasChannel && (month.lair || month.inSources) && !month.skipped && !month.packs.length;
+
+function monthRow(collection, month) {
+  const gap = isGap(collection, month);
+  return html`<div class="${classes('ops-tr', gap && 'is-attn')}">
+    <span class="strong">${capital(periodLabel(month.period))}</span>
+    <div class="ops-cell">${month.packs.length
+      ? month.packs.map((pack) => html`<div class="ops-ellipsis" title="${pack}">${pack}</div>`)
+      : html`<span class="${classes(gap ? 'ops-status warn' : 't3')}">${gap ? icon('circle-alert') : ''}нет</span>`}</div>
+    <span>${month.lair
+      ? html`<a href="?tab=releases&id=${month.lair.releaseId}" data-tab-link title="Открыть релиз: подпись и обложка меняются там, в посте коллекции тоже">${month.lair.tier === 'plus' ? 'в расширенном' : 'есть'} · править</a>`
+      : month.inSources && !month.packs.length
+        ? html`<span class="t3" title="Студия выпустила релиз, но в логово его ещё не залили: отметь в «Шеринге» — в месяц или сразу в коллекцию">в источниках</span>`
+        : html`<span class="t3">нет</span>`}</span>
+    <div class="share-marks">${fillCell({ collection, month })}</div>
+  </div>`;
+}
+
+function monthsSection(collection) {
+  if (!collection.months.length) {
+    return html`${buildBlock(collection)}${closuresBlock(collection)}
+      <div class="ops-empty">${icon('calendar')}Ни в канале, ни в логове релизов этой студии не найдено</div>`;
+  }
+  const months = [...collection.months].reverse();
+  const gaps = months.filter((month) => isGap(collection, month));
+  const free = collection.months.filter((month) => month.lair && !month.packs.length && !month.late && (!month.fill || month.fill.status === 'failed'));
+  const canFilter = gaps.length > 0 && gaps.length < months.length;
+  const onlyGaps = canFilter && (params().get('months') ?? 'gaps') === 'gaps';
+  const fillAll = collection.hasChannel && collection.canPost && free.length;
+  return html`${buildBlock(collection)}
+    ${collection.hasChannel && !collection.canPost && gaps.length
       ? html`<div class="ops-hint danger">Гоблин Шеф не может писать в этот канал, поэтому доложить нечем: владельцу канала нужно сделать его админом.</div>`
       : ''}
-    <div class="ops-hint">Месяцы идут в коллекцию только подряд. Если студия в каком-то месяце ничего не выпускала, отметь «Релиза не было», иначе следующие месяцы будут его ждать.</div>
+    ${canFilter || fillAll
+      ? html`<div class="ops-row">
+          ${canFilter
+            ? html`<div class="ops-chips grow">
+                <button type="button" class="ops-chip" data-months="gaps" aria-pressed="${String(onlyGaps)}">Пробелы · ${gaps.length}</button>
+                <button type="button" class="ops-chip" data-months="all" aria-pressed="${String(!onlyGaps)}">Все · ${months.length}</button>
+              </div>`
+            : html`<span class="grow"></span>`}
+          ${fillAll ? html`<button class="ops-btn sm" data-action="collection-fill-all">${icon('plus')}Доложить все недостающие (${free.length})</button>` : ''}
+        </div>`
+      : ''}
+    ${closuresBlock(collection)}
     <div class="ops-table cols-collection-months">
       <div class="ops-tr ops-thead"><span>Месяц</span><span>В коллекции</span><span>В логове</span><span></span></div>
-      ${[...collection.months].reverse().map((month) => {
-        const gap = collection.hasChannel && (month.lair || month.inSources) && !month.skipped && !month.packs.length;
-        return html`<div class="${classes('ops-tr', gap && 'is-attn')}">
-          <span class="strong">${capital(periodLabel(month.period))}</span>
-          <div class="ops-cell">${month.packs.length
-            ? month.packs.map((pack) => html`<div class="ops-ellipsis" title="${pack}">${pack}</div>`)
-            : html`<span class="${classes(gap ? 'ops-status warn' : 't3')}">${gap ? icon('circle-alert') : ''}нет</span>`}</div>
-          <span>${month.lair
-            ? html`<a href="?tab=releases&id=${month.lair.releaseId}" data-tab-link title="Открыть релиз: подпись и обложка меняются там, в посте коллекции тоже">${month.lair.tier === 'plus' ? 'в расширенном' : 'есть'} · править</a>`
-            : month.inSources && !month.packs.length
-              ? html`<span class="t3" title="Студия выпустила релиз, но в логово его ещё не залили: отметь в «Шеринге» — в месяц или сразу в коллекцию">в источниках</span>`
-              : html`<span class="t3">нет</span>`}</span>
-          <div class="share-marks">${fillCell({ collection, month })}</div>
-        </div>`;
-      })}
+      ${(onlyGaps ? gaps : months).map((month) => monthRow(collection, month))}
     </div>`;
 }
 
-export function collectionDrawer(collection, { council }) {
+function settingsSection(collection, { council }) {
   const found = collection.lairNames.filter((name) => name !== collection.studio);
+  return html`<dl class="kv">
+    <dt>Статус</dt>
+    <dd><div class="ops-chips">${STATUS_ORDER.map(
+      (status) => html`<button type="button" class="ops-chip" data-collection-status="${status}" aria-pressed="${String(collection.status === status)}">${COLLECTION_STATUS[status].label}</button>`,
+    )}</div></dd>
+    <dt><label for="collection-archivist">Архивариус</label></dt>
+    <dd><label class="ops-input"><input id="collection-archivist" type="text" value="${collection.archivist ?? ''}" maxlength="100" placeholder="кто ведёт коллекцию" autocomplete="off" /></label></dd>
+    <dt><label for="collection-aliases">Другие имена</label></dt>
+    <dd><label class="ops-input"><input id="collection-aliases" type="text" value="${collection.aliases.join(', ')}" placeholder="через запятую, как студия названа в месяцах" autocomplete="off" /></label>
+      ${found.length ? html`<div class="ops-hint">В логове найдена как: ${found.join(', ')}</div>` : ''}</dd>
+    ${collection.hasChannel
+      ? html`<dt title="${collection.autoFill ? 'Агент копирует релиз в коллекцию, как только тот выходит в месяце' : 'Новые релизы появятся как пробелы, докладывать их надо кнопкой'}">Новые релизы</dt>
+          <dd><button type="button" class="ops-chip" data-collection-toggle="autoFill" aria-pressed="${String(collection.autoFill)}" ${collection.canPost ? '' : raw('disabled')}>Докладывать сразу</button></dd>`
+      : ''}
+    ${council
+      ? html`<dt>Мини-апка</dt>
+          <dd><button type="button" class="ops-chip" data-collection-toggle="listed" aria-pressed="${String(collection.listed)}">Показывать в каталоге</button></dd>`
+      : ''}
+    ${collection.hasChannel
+      ? html`<dt>Гоблин Шеф</dt>
+          <dd>${collection.canPost
+            ? html`<span>${ROLE_LABELS[collection.lairRole]}, может пополнять</span>`
+            : html`<span class="ops-status warn">${icon('circle-alert')}${ROLE_LABELS[collection.lairRole]}, писать в канал не может</span>`}</dd>
+          <dt title="Агент сам перечитывает канал раз в час. Если релиз выложили руками и он нужен в админке сразу, перепроверь">Проверка канала</dt>
+          <dd><div class="ops-row">${recheckControl({ recheck: collection.recheck, action: 'recheck-collection', label: 'Перепроверить сейчас' })}
+            ${collection.scannedAt ? html`<span class="t3">последняя в ${clock(collection.scannedAt)}</span>` : ''}</div></dd>`
+      : ''}
+  </dl>`;
+}
+
+function priceTitle(collection) {
+  if (collection.priceStars) return 'Купивший получает ключ в канал от бота. Бот должен быть в канале админом с правом приглашать, иначе мини-апка место не продаст';
+  return collection.priceRub
+    ? 'За звёзды не продаётся: купить могут только те, кому открыт перевод по СБП'
+    : 'Пока цены нет, в коллекцию входят только те, кого впустил совет';
+}
+
+function accessSection(collection) {
+  return html`<dl class="kv">
+      <dt title="${priceTitle(collection)}"><label for="collection-price">Цена доступа</label></dt>
+      <dd><label class="ops-input collection-number"><input id="collection-price" type="number" inputmode="numeric" min="1" max="100000" step="1" value="${collection.priceStars ?? ''}" placeholder="не продаётся" autocomplete="off" /><span class="ops-hint">звёзд</span></label></dd>
+      <dt title="Видна тем, у кого есть трофей «Знаток людских банков». Скрин перевода принимает бот, зачёт — в разделе «Оплаты СБП»"><label for="collection-price-rub">Цена в рублях</label></dt>
+      <dd><label class="ops-input collection-number"><input id="collection-price-rub" type="number" inputmode="numeric" min="1" max="1000000" step="1" value="${collection.priceRub ?? ''}" placeholder="только звёзды" autocomplete="off" /><span class="ops-hint">₽</span></label></dd>
+      <dt title="Считаются все участники канала и те, кто получил доступ, но ещё не вошёл. Мест нет — продажа встаёт сама"><label for="collection-seats">Потолок мест</label></dt>
+      <dd><label class="ops-input collection-number"><input id="collection-seats" type="number" inputmode="numeric" min="1" max="200000" step="1" value="${collection.seatLimit ?? ''}" placeholder="без потолка" autocomplete="off" /><span class="ops-hint">человек</span></label></dd>
+    </dl>
+    ${guestsBlock(collection)}`;
+}
+
+function collectionTabs(collection, { council }) {
+  const gaps = collection.months.filter((month) => isGap(collection, month)).length;
+  const tabs = [
+    ['months', gaps ? `Месяцы · ${gaps}` : 'Месяцы'],
+    ['settings', 'Настройки'],
+  ];
+  if (council && collection.hasChannel) {
+    tabs.push(['access', 'Вход и продажа'], ['people', rosterTitle(collection.roster)]);
+  }
+  return tabs;
+}
+
+function collectionSection(collection, { sub, council }) {
+  if (sub === 'settings') return settingsSection(collection, { council });
+  if (sub === 'access') return accessSection(collection);
+  if (sub === 'people') return rosterPeople(collection.roster);
+  return monthsSection(collection);
+}
+
+export function collectionDrawer(collection, { council }) {
+  const tabs = collectionTabs(collection, { council });
+  const wanted = params().get('sub');
+  const sub = tabs.some(([value]) => value === wanted) ? wanted : 'months';
+  const { state, lastHeld, holes } = collection.completeness;
+  const behindNote = state === 'behind' && TRACKED.has(collection.status)
+    ? `${lastHeld ? `последний: ${periodLabel(lastHeld)}` : 'пока пустая'}${holes.length ? `, ещё пробелов ${holes.length}` : ''}`
+    : '';
   return html`<div class="ops-drawer-head">
       <div class="grow">
         <div class="ops-drawer-title">${collection.studio}</div>
-        <div class="ops-meta">
-          ${collection.hasChannel ? completenessBadge(collection) : ''}
-          ${collection.hasChannel
-            ? html`<span>${collection.releases} ${plural(collection.releases, ['релиз', 'релиза', 'релизов'])} в канале</span>
+        ${collection.hasChannel
+          ? html`<div class="ops-meta">${completenessStatus(collection)}${behindNote ? html`<span>${behindNote}</span>` : ''}</div>
+              <div class="ops-meta">
+                <span>${collection.releases} ${plural(collection.releases, ['релиз', 'релиза', 'релизов'])} в канале</span>
                 ${collection.loose ? html`<span>вне месяцев ${collection.loose}</span>` : ''}
-                ${collection.subscribers === null ? '' : html`<span>${collection.subscribers} ${plural(collection.subscribers, ['подписчик', 'подписчика', 'подписчиков'])}</span>`}`
-            : html`<span>канала нет</span>`}
-        </div>
+                ${collection.subscribers === null ? '' : html`<span>${collection.subscribers} ${plural(collection.subscribers, ['подписчик', 'подписчика', 'подписчиков'])}</span>`}
+              </div>`
+          : html`<div class="ops-meta"><span>канала нет</span></div>`}
       </div>
       ${collection.channelUrl ? html`<a class="ops-btn sm" href="${collection.channelUrl}" target="_blank" rel="noopener">${icon('external-link')}Канал</a>` : ''}
       <button class="ops-btn ghost icon" data-close title="Закрыть (Esc)" aria-label="Закрыть">${icon('x')}</button>
     </div>
-    <div class="ops-drawer-body stack">
-      <dl class="kv">
-        <dt>Статус</dt>
-        <dd><div class="ops-chips">${STATUS_ORDER.map(
-          (status) => html`<button type="button" class="ops-chip" data-collection-status="${status}" aria-pressed="${String(collection.status === status)}">${COLLECTION_STATUS[status].label}</button>`,
-        )}</div></dd>
-        <dt><label for="collection-archivist">Архивариус</label></dt>
-        <dd><label class="ops-input"><input id="collection-archivist" type="text" value="${collection.archivist ?? ''}" maxlength="100" placeholder="кто ведёт коллекцию" autocomplete="off" /></label></dd>
-        <dt><label for="collection-aliases">Другие имена</label></dt>
-        <dd><label class="ops-input"><input id="collection-aliases" type="text" value="${collection.aliases.join(', ')}" placeholder="через запятую, как студия названа в месяцах" autocomplete="off" /></label>
-          ${found.length ? html`<div class="ops-hint">В логове найдена как: ${found.join(', ')}</div>` : ''}</dd>
-        ${collection.hasChannel
-          ? html`<dt>Гоблин Шеф</dt>
-              <dd>${collection.canPost
-                ? html`<span>${ROLE_LABELS[collection.lairRole]}, может пополнять</span>`
-                : html`<span class="ops-status warn">${icon('circle-alert')}${ROLE_LABELS[collection.lairRole]}, писать в канал не может</span>`}</dd>
-              <dt>Проверка канала</dt>
-              <dd><div class="ops-row">${recheckControl({ recheck: collection.recheck, action: 'recheck-collection', label: 'Перепроверить сейчас' })}</div>
-                <div class="ops-hint">Агент сам перечитывает канал раз в час${collection.scannedAt ? `, последний раз в ${clock(collection.scannedAt)}` : ''}. Если релиз выложили руками и он нужен в админке сразу, нажми.</div></dd>
-              <dt>Новые релизы</dt>
-              <dd><button type="button" class="ops-chip" data-collection-toggle="autoFill" aria-pressed="${String(collection.autoFill)}" ${collection.canPost ? '' : raw('disabled')}>Докладывать сразу</button>
-                <div class="ops-hint">${collection.autoFill ? 'Агент копирует релиз в коллекцию, как только тот выходит в месяце.' : 'Новые релизы появятся здесь как пробелы, докладывать их надо кнопкой.'}</div></dd>`
-          : ''}
-        ${council
-          ? html`<dt>Мини-апка</dt>
-        <dd><button type="button" class="ops-chip" data-collection-toggle="listed" aria-pressed="${String(collection.listed)}">Показывать в каталоге</button></dd>`
-          : ''}
-        ${council && collection.hasChannel
-          ? html`<dt><label for="collection-price">Цена доступа</label></dt>
-              <dd><label class="ops-input collection-number"><input id="collection-price" type="number" inputmode="numeric" min="1" max="100000" step="1" value="${collection.priceStars ?? ''}" placeholder="не продаётся" autocomplete="off" /><span class="ops-hint">звёзд</span></label>
-                <div class="ops-hint">${collection.priceStars
-                  ? 'Купивший получает ключ в канал от бота. Бот должен быть в канале админом с правом приглашать, иначе мини-апка место не продаст.'
-                  : collection.priceRub ? 'За звёзды не продаётся: купить могут только те, кому открыт перевод по СБП.' : 'Пока цены нет, в коллекцию входят только те, кого впустил совет.'}</div></dd>
-              <dt><label for="collection-price-rub">Цена в рублях</label></dt>
-              <dd><label class="ops-input collection-number"><input id="collection-price-rub" type="number" inputmode="numeric" min="1" max="1000000" step="1" value="${collection.priceRub ?? ''}" placeholder="только звёзды" autocomplete="off" /><span class="ops-hint">₽</span></label>
-                <div class="ops-hint">Видна тем, у кого есть трофей «Знаток людских банков». Скрин перевода принимает бот, зачёт — в разделе «Переводы СБП».</div></dd>
-              <dt><label for="collection-seats">Потолок мест</label></dt>
-              <dd><label class="ops-input collection-number"><input id="collection-seats" type="number" inputmode="numeric" min="1" max="200000" step="1" value="${collection.seatLimit ?? ''}" placeholder="без потолка" autocomplete="off" /><span class="ops-hint">человек</span></label>
-                <div class="ops-hint">Считаются все участники канала и те, кто получил доступ, но ещё не вошёл. Мест нет — продажа встаёт сама.</div></dd>`
-          : ''}
-      </dl>
-      ${council && collection.hasChannel ? guestsBlock(collection) : ''}
-      ${council && collection.hasChannel ? html`<h3 class="section-title">${rosterTitle(collection.roster)}</h3>${rosterPeople(collection.roster)}` : ''}
-      ${buildBlock(collection)}
-      ${closuresBlock(collection)}
-      ${monthsBlock(collection)}
-    </div>`;
+    <div class="drawer-tabs">
+      <div class="ops-seg sm" role="group" aria-label="Раздел карточки">
+        ${tabs.map(([value, label]) => html`<button type="button" data-sub="${value}" aria-pressed="${String(sub === value)}">${label}</button>`)}
+      </div>
+    </div>
+    <div class="ops-drawer-body stack">${collectionSection(collection, { sub, council })}</div>`;
 }
