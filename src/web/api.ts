@@ -636,6 +636,10 @@ export function buildRoutes(
               owned: card.owned,
               cover: card.cover,
               link: card.link,
+              launchedAt: card.launchedAt,
+              backers: card.backers,
+              blurb: card.blurb,
+              ownedAt: card.ownedAt,
               files: card.files,
               // Какой свиток уйдёт, если выкупать сейчас; null — нечем.
               scroll: choice.ok ? choice.kind : null,

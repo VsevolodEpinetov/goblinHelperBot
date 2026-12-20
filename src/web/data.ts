@@ -194,6 +194,10 @@ export interface KickstarterCard {
   cover: string | null;
   /** Страница кампании; только http(s), остальное наружу не отдаём. */
   link: string | null;
+  /** Когда кампания запущена у автора; у части кикстартеров неизвестно. */
+  launchedAt: string | null;
+  backers: number | null;
+  blurb: string | null;
 }
 
 interface KickstarterRow {
@@ -203,9 +207,22 @@ interface KickstarterRow {
   cost: number | string;
   cover: string | null;
   link: string | null;
+  launched_at: Date | null;
+  backers: number | null;
+  blurb: string | null;
 }
 
-const KICKSTARTER_COLUMNS = ['id', 'name', 'creator', 'cost', 'cover', 'link'] as const;
+const KICKSTARTER_COLUMNS = [
+  'id',
+  'name',
+  'creator',
+  'cost',
+  'cover',
+  'link',
+  'launched_at',
+  'backers',
+  'blurb',
+] as const;
 
 function kickstarterCard(input: { row: KickstarterRow; owned: boolean }): KickstarterCard {
   const { row } = input;
@@ -218,23 +235,30 @@ function kickstarterCard(input: { row: KickstarterRow; owned: boolean }): Kickst
     owned: input.owned,
     cover: row.cover ? `/media/${row.cover}` : null,
     link: /^https?:\/\//i.test(link) ? link : null,
+    launchedAt: row.launched_at ? new Date(row.launched_at).toISOString() : null,
+    backers: row.backers === null ? null : Number(row.backers),
+    blurb: row.blurb?.trim() || null,
   };
 }
 
 /** Список кикстартеров с флагом «уже выкуплен» и числом файлов в каждом. */
 export async function readKickstarters(
   userId: number,
-): Promise<Array<KickstarterCard & { files: number }>> {
+): Promise<Array<KickstarterCard & { files: number; ownedAt: string | null }>> {
   const [rows, owned, fileRows] = await Promise.all([
     db('kickstarters')
       .orderBy('created_at', 'desc')
       .select(...KICKSTARTER_COLUMNS),
-    db('user_kickstarters').where('user_id', userId).select('kickstarter_id'),
+    db('user_kickstarters').where('user_id', userId).select('kickstarter_id', 'acquiredAt'),
     db('kickstarter_files').groupBy('kickstarter_id').select('kickstarter_id').count('* as files'),
   ]);
-  const ownedIds = new Set(
-    owned.map((row: { kickstarter_id: number | string }) => Number(row.kickstarter_id)),
-  );
+  const ownedAt = new Map<number, string | null>();
+  for (const row of owned as Array<{ kickstarter_id: number | string; acquiredAt: Date | null }>) {
+    ownedAt.set(
+      Number(row.kickstarter_id),
+      row.acquiredAt ? new Date(row.acquiredAt).toISOString() : null,
+    );
+  }
   const filesById = new Map<number, number>();
   for (const row of fileRows as Array<{
     kickstarter_id: number | string;
@@ -243,8 +267,9 @@ export async function readKickstarters(
     filesById.set(Number(row.kickstarter_id), Number(row.files));
   }
   return (rows as KickstarterRow[]).map((row) => ({
-    ...kickstarterCard({ row, owned: ownedIds.has(Number(row.id)) }),
+    ...kickstarterCard({ row, owned: ownedAt.has(Number(row.id)) }),
     files: filesById.get(Number(row.id)) ?? 0,
+    ownedAt: ownedAt.get(Number(row.id)) ?? null,
   }));
 }
 

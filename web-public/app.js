@@ -1493,6 +1493,39 @@
 
   var KS_PAGE = 30;
   var FILES = ['файл', 'файла', 'файлов'];
+  var BACKERS = ['бэкер', 'бэкера', 'бэкеров'];
+  var MONTHS_SHORT = ['янв', 'фев', 'мар', 'апр', 'май', 'июн', 'июл', 'авг', 'сен', 'окт', 'ноя', 'дек'];
+  var MONTHS_FULL = ['январь', 'февраль', 'март', 'апрель', 'май', 'июнь', 'июль', 'август', 'сентябрь', 'октябрь', 'ноябрь', 'декабрь'];
+  var KS_SORTS = [
+    { id: 'new', label: 'Новые' },
+    { id: 'popular', label: 'Популярные' },
+    { id: 'cheap', label: 'Дешевле' },
+    { id: 'dear', label: 'Дороже' },
+  ];
+
+  function campaignMonth(ks, names) {
+    if (!ks.launchedAt) return '';
+    var date = new Date(ks.launchedAt);
+    return names[date.getUTCMonth()] + ' ' + date.getUTCFullYear();
+  }
+
+  // Неизвестное (нет даты или бэкеров) уходит в хвост и держит прежний порядок: sort устойчив.
+  function knownFirst(pick) {
+    return function (left, right) {
+      var first = pick(left);
+      var second = pick(right);
+      if (first === null || second === null) return (first === null) - (second === null);
+      return second - first;
+    };
+  }
+
+  function sortKickstarters(pool, order) {
+    var sorted = pool.slice();
+    if (order === 'cheap') return sorted.sort(function (left, right) { return left.cost - right.cost; });
+    if (order === 'dear') return sorted.sort(function (left, right) { return right.cost - left.cost; });
+    if (order === 'popular') return sorted.sort(knownFirst(function (ks) { return ks.backers; }));
+    return sorted.sort(knownFirst(function (ks) { return ks.launchedAt ? Date.parse(ks.launchedAt) : null; }));
+  }
 
   function scrollWord(kind) {
     return kind === 'rare' ? 'редкий свиток' : 'простой свиток';
@@ -1505,7 +1538,10 @@
     renderNav();
     api('/api/kickstarters').then(function (data) {
       if (state.tab !== 'kickstarters') return;
-      state.ks = { data: data, view: (state.ks && state.ks.view) || 'catalog', query: '', shown: KS_PAGE };
+      state.ks = {
+        data: data, view: (state.ks && state.ks.view) || 'catalog', sort: (state.ks && state.ks.sort) || 'new',
+        query: '', shown: KS_PAGE,
+      };
       drawKickstarters();
     }).catch(function (err) {
       var text = err && err.message === 'locked'
@@ -1536,7 +1572,9 @@
       ks.cover ? picture(ks.cover, 'ks__art ks__art--cover') : el('div', { class: 'ks__art' }, [el('u')]),
       el('div', { class: 'ks__body' }, [
         el('div', { class: 'ks__name', text: ks.name }),
-        ks.creator ? el('div', { class: 'ks__sub', text: ks.creator }) : null,
+        ks.creator || ks.launchedAt
+          ? el('div', { class: 'ks__sub', text: [ks.creator, campaignMonth(ks, MONTHS_SHORT)].filter(Boolean).join(' · ') })
+          : null,
         !ks.owned && ks.scroll ? el('div', { class: 'ks__scroll ks__scroll--' + ks.scroll, text: 'хватит свитка: ' + (ks.scroll === 'rare' ? 'редкий' : 'простой') }) : null,
       ]),
       action,
@@ -1546,8 +1584,10 @@
   function drawKickstarters() {
     var view = state.ks;
     var all = view.data.items || [];
-    var mine = all.filter(function (ks) { return ks.owned; });
-    var catalog = all.filter(function (ks) { return !ks.owned; });
+    var mine = all.filter(function (ks) { return ks.owned; }).sort(knownFirst(function (ks) {
+      return ks.ownedAt ? Date.parse(ks.ownedAt) : null;
+    }));
+    var catalog = sortKickstarters(all.filter(function (ks) { return !ks.owned; }), view.sort);
     if (all.length === 0) {
       show(el('div', { class: 'stack' }, [message('Пусто', 'Открытых кикстартеров пока нет.')]));
       return renderNav();
@@ -1607,6 +1647,18 @@
         });
       })),
       input,
+      view.view === 'catalog' ? el('div', { class: 'segmented segmented--wide ks__sort', role: 'group', 'aria-label': 'Порядок' }, KS_SORTS.map(function (sort) {
+        return el('button', {
+          type: 'button', 'aria-pressed': sort.id === view.sort ? 'true' : 'false', text: sort.label,
+          onclick: function () {
+            if (view.sort === sort.id) return;
+            haptic('select');
+            view.sort = sort.id;
+            view.shown = KS_PAGE;
+            drawKickstarters();
+          },
+        });
+      })) : null,
       list,
     ]));
     fill();
@@ -1619,9 +1671,15 @@
     state.tab = 'kickstarter';
     window.scrollTo(0, 0);
 
+    var campaign = [
+      campaignMonth(ks, MONTHS_FULL),
+      ks.backers !== null ? count(ks.backers, BACKERS) : '',
+    ].filter(Boolean).join(', ');
     var facts = [
+      campaign ? 'Кампания: ' + campaign : null,
       ks.files > 0 ? count(ks.files, FILES) + ' — придут в личку от бота' : 'Файлов старейшина ещё не приложил',
     ];
+    facts = facts.filter(Boolean);
     if (ks.owned) facts.push('Уже твой: файлы можно запросить сколько угодно раз');
     else if (ks.scroll) facts.push('Можно отдать ' + scrollWord(ks.scroll) + ' вместо звёзд');
     else if (ks.needs) facts.push('Берётся и свитком: нужен ' + (ks.needs === 'rare' ? 'редкий' : 'простой или редкий'));
@@ -1637,6 +1695,7 @@
           ks.cover ? picture(ks.cover, 'kscard__cover') : null,
           el('div', { class: 'kscard__name', text: ks.name }),
           ks.creator ? el('div', { class: 'ks__sub', text: ks.creator }) : null,
+          ks.blurb ? el('div', { class: 'kscard__blurb', lang: 'en', text: ks.blurb }) : null,
           ks.owned ? null : el('div', { class: 'price kscard__price', text: stars(ks.cost) }),
         ].concat(facts.map(function (line) {
           return el('div', { class: 'pick__prop' }, [el('u', { text: '+' }), el('span', { text: line })]);

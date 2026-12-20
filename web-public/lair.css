@@ -480,3 +480,6 @@ button.pick { display: block; width: 100%; border: 0; text-align: left; color: i
 .kscard__link { display: inline-flex; align-items: center; justify-content: center; gap: 6px; }
 /* Обложки кампаний широкие: квадрат срезал бы им края с названием. */
 .ks__art { width: 76px; }
+.ks__sort button { padding: 9px 2px; }
+.ks__sort button[aria-pressed='true'] { background: var(--line-hi); color: var(--ink); }
+.kscard__blurb { margin-top: 8px; font-size: 13px; line-height: 1.4; color: var(--ink-dim); }
