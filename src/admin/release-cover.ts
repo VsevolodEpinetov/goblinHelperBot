@@ -143,7 +143,7 @@ async function forEachCollectionPost(
         { err, releaseId: release.id, chatId: target.chatId },
         'admin: пост коллекции не поправлен',
       );
-      outcome.failed.push({ title: target.title, reason: refusalReason(err) });
+      outcome.failed.push({ title: target.title, reason: collectionRefusalReason(err) });
     }
   }
   return outcome;
@@ -218,6 +218,18 @@ async function readPostCaption(input: {
 }
 
 class PostRefusal extends Error {}
+
+/**
+ * «chat not found» у коллекции — про канал, а не про личку админа: бот состоит не во всех
+ * коллекциях, и такие посты правит Гоблин Шеф (collection-edits.mjs на машине Гоблина).
+ */
+export function collectionRefusalReason(err: unknown): string {
+  const text = err instanceof Error ? err.message : String(err);
+  if (/chat not found|bot is not a member|bot was kicked|CHANNEL_PRIVATE/i.test(text)) {
+    return 'бота нет в этом канале — пост поправит Гоблин Шеф при ближайшем обходе';
+  }
+  return refusalReason(err);
+}
 
 function refusalReason(err: unknown): string {
   if (err instanceof PostRefusal) return err.message;
