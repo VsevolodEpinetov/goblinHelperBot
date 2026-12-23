@@ -47,8 +47,7 @@ export async function toJpeg(source) {
 
 export const mediaSrc = (name) => `/api/release/media?name=${name}`;
 
-/** Больше кадров — клетки в посте канала уже не разглядеть. */
-export const COLLAGE_LIMIT = 12;
+const SMALL_COLLAGE = 12;
 const COLLAGE_GAP = 10;
 const COLLAGE_ASPECT = 1.4;
 const COLLAGE_CELL = 800;
@@ -59,12 +58,15 @@ const CORNER_SHARE = 0.02;
 /**
  * Раскладка под число кадров, та же, что у бота превью: пустая клетка стоит дороже
  * вытянутой сетки, поэтому три кадра лягут полосой 3×1, а не 2×2 с дыркой.
+ * В большом коллаже наоборот: дырка в последнем ряду незаметна, а 26 кадров иначе легли бы лентой 13×2.
  */
 function collageGrid(count, targetAspect) {
   let best = null;
   for (let columns = 1; columns <= count; columns += 1) {
     const rows = Math.ceil(count / columns);
-    const cost = columns * rows - count + Math.abs(Math.log(columns / rows / targetAspect));
+    const empty = columns * rows - count;
+    const emptyCost = count > SMALL_COLLAGE ? empty / columns : empty;
+    const cost = emptyCost + Math.abs(Math.log(columns / rows / targetAspect));
     if (!best || cost < best.cost) best = { columns, rows, cost };
   }
   return best;
@@ -110,14 +112,25 @@ export function coverFromFiles(files) {
   return collageOf(sorted);
 }
 
+/**
+ * Число кадров не ограничено, поэтому в памяти держим по одному раскрытому: рендер 4000×4000
+ * занимает 64 МБ, и сотня таких разом роняет вкладку. Отсюда два прохода — размеры, потом рисование.
+ */
 async function collageOf(blobs) {
   if (blobs.length === 1) return toJpeg(blobs[0]);
-  const bitmaps = await Promise.all(blobs.map((blob) => createImageBitmap(blob)));
-  const ratios = bitmaps.map((bitmap) => bitmap.width / bitmap.height).sort((left, right) => left - right);
+  const sizes = [];
+  let background = null;
+  for (const blob of blobs) {
+    const bitmap = await createImageBitmap(blob);
+    background ??= cornerColor(bitmap);
+    sizes.push({ width: bitmap.width, height: bitmap.height });
+    bitmap.close();
+  }
+  const ratios = sizes.map((size) => size.width / size.height).sort((left, right) => left - right);
   const cellRatio = Math.min(CELL_RATIO_MAX, Math.max(CELL_RATIO_MIN, ratios[Math.floor(ratios.length / 2)]));
-  const { columns, rows } = collageGrid(bitmaps.length, COLLAGE_ASPECT / cellRatio);
+  const { columns, rows } = collageGrid(blobs.length, COLLAGE_ASPECT / cellRatio);
   // Не крупнее самих кадров и не шире предела поста: растягивать превью 480 до 800 незачем.
-  const longest = Math.max(...bitmaps.map((bitmap) => Math.max(bitmap.width, bitmap.height)));
+  const longest = Math.max(...sizes.map((size) => Math.max(size.width, size.height)));
   const unit = Math.min(COLLAGE_CELL, longest);
   const fullWidth = cellRatio >= 1 ? unit : unit * cellRatio;
   const fullHeight = cellRatio >= 1 ? unit / cellRatio : unit;
@@ -128,11 +141,12 @@ async function collageOf(blobs) {
   canvas.width = columns * cellWidth + (columns + 1) * COLLAGE_GAP;
   canvas.height = rows * cellHeight + (rows + 1) * COLLAGE_GAP;
   const context = canvas.getContext('2d');
-  context.fillStyle = cornerColor(bitmaps[0]);
+  context.fillStyle = background;
   context.fillRect(0, 0, canvas.width, canvas.height);
-  bitmaps.forEach((bitmap, index) => {
+  for (const [index, blob] of blobs.entries()) {
+    const bitmap = await createImageBitmap(blob);
     const row = Math.floor(index / columns);
-    const inRow = Math.min(columns, bitmaps.length - row * columns);
+    const inRow = Math.min(columns, blobs.length - row * columns);
     const rowWidth = inRow * cellWidth + (inRow - 1) * COLLAGE_GAP;
     const scale = Math.min(cellWidth / bitmap.width, cellHeight / bitmap.height);
     const width = bitmap.width * scale;
@@ -141,6 +155,6 @@ async function collageOf(blobs) {
     const top = COLLAGE_GAP + row * (cellHeight + COLLAGE_GAP);
     context.drawImage(bitmap, left + (cellWidth - width) / 2, top + (cellHeight - height) / 2, width, height);
     bitmap.close();
-  });
+  }
   return encodeUnderLimit(canvas);
 }

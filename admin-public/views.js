@@ -16,7 +16,7 @@ import {
   tierLabel,
   userCell,
 } from './format.js';
-import { COLLAGE_LIMIT, mediaSrc } from './cover.js';
+import { mediaSrc } from './cover.js';
 
 const waitingTime = (iso) => html`<span class="num">${ago(iso).replace(' назад', '')}</span>`;
 const closeButton = html`<button class="ops-btn ghost icon" data-close title="Закрыть (Esc)" aria-label="Закрыть">${icon('x')}</button>`;
@@ -753,13 +753,13 @@ export function releasesTable(data, open) {
 }
 
 /** Сетка кадров с номерами выбора. picked — имена файлов в порядке нажатий. */
-function frameGrid({ items, picked, full }) {
+function frameGrid({ items, picked }) {
   return html`<div class="preview-grid">
     ${items.map((item) => {
       const order = picked.indexOf(item.image) + 1;
       const label = item.name ?? 'Кадр релиза';
       return html`<button type="button" class="preview-pick" data-cover-frame="${item.image}" title="${label}" aria-label="${label}"
-        aria-pressed="${String(order > 0)}" ${full && !order ? raw('disabled') : ''}>
+        aria-pressed="${String(order > 0)}">
         <img src="${mediaSrc(item.image)}" alt="" loading="lazy" />${order && picked.length > 1 ? html`<span class="pick-order num">${order}</span>` : ''}</button>`;
     })}
   </div>`;
@@ -772,7 +772,6 @@ function frameGrid({ items, picked, full }) {
 export function releaseDrawer(release, pending) {
   const picked = pending?.kind === 'frames' ? pending.names : [];
   const nextSrc = pending?.url ?? null;
-  const full = picked.length >= COLLAGE_LIMIT;
   const currentCover = release.cover
     ? html`<img class="cover-image" src="${mediaSrc(release.cover)}" alt="Обложка «${release.studio}»" />`
     : html`<div class="cover-image empty">${icon('image')}Обложки нет</div>`;
@@ -818,23 +817,21 @@ export function releaseDrawer(release, pending) {
         <div class="ops-line">
           <label class="ops-btn" for="cover-file">${icon('upload')}Загрузить файлы</label>
           <input class="visually-hidden" id="cover-file" type="file" accept="image/*" multiple />
-          <span class="ops-hint">${full
-            ? `Выбрано ${COLLAGE_LIMIT} кадров — это предел`
-            : hasFrames
-              ? `Несколько файлов или кадров ниже соберутся в коллаж, до ${COLLAGE_LIMIT}. Файлы встанут по порядку имён, кадры — в порядке выбора`
-              : `Несколько файлов соберутся в коллаж по порядку имён, до ${COLLAGE_LIMIT}`}</span>
+          <span class="ops-hint">${hasFrames
+            ? 'Несколько файлов или кадров ниже соберутся в коллаж. Файлы встанут по порядку имён, кадры — в порядке выбора'
+            : 'Несколько файлов соберутся в коллаж по порядку имён'}</span>
         </div>
       </div>
       ${release.frames.length
         ? html`<div class="stack">
             <h3 class="section-title">Кадры релиза · ${release.frames.length}</h3>
-            ${frameGrid({ items: release.frames, picked, full })}
+            ${frameGrid({ items: release.frames, picked })}
           </div>`
         : ''}
       ${release.previews.length
         ? html`<div class="stack">
             <h3 class="section-title">Превью моделей · ${release.previews.length}</h3>
-            ${frameGrid({ items: release.previews, picked, full })}
+            ${frameGrid({ items: release.previews, picked })}
           </div>`
         : ''}
     </div>

@@ -22,7 +22,7 @@ import {
   rub,
   tierLabel,
 } from './format.js';
-import { COLLAGE_LIMIT, buildCover, coverFromFiles } from './cover.js';
+import { buildCover, coverFromFiles } from './cover.js';
 import {
   SHARING_SHELL,
   applyMarks,
@@ -1186,7 +1186,7 @@ async function toggleFrame(name) {
     ? chosen.filter((entry) => entry !== name)
     : [...chosen, name];
   dropCover();
-  if (names.length === 0 || names.length > COLLAGE_LIMIT) return render();
+  if (names.length === 0) return render();
   const cover = { releaseId, kind: 'frames', names };
   state.cover = cover;
   render();
@@ -1212,10 +1212,6 @@ async function pickCoverFile(input) {
   const files = [...input.files];
   const releaseId = Number(params().get('id'));
   if (files.length === 0 || !releaseId) return;
-  if (files.length > COLLAGE_LIMIT) {
-    input.value = '';
-    return toast(`Файлов ${files.length}, в коллаж влезает до ${COLLAGE_LIMIT}`, 'danger');
-  }
   let blob;
   try {
     blob = await coverFromFiles(files);
