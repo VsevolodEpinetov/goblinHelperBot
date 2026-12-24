@@ -96,6 +96,7 @@ export async function approve(applicationId: number, reviewerId: number): Promis
     if (app.status !== 'pending') return { result: 'not_pending' as const };
     await setApplicationStatus(trx, applicationId, 'approved');
     await replaceRole(trx, app.user_id, 'pending', 'preapproved');
+    await removeRole(trx, app.user_id, 'former');
     return { result: 'approved' as const, userId: Number(app.user_id) };
   });
 

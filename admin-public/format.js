@@ -78,8 +78,7 @@ export const ROLE_LABELS = {
   pending: 'Ждёт решения по заявке',
   rejected: 'Заявка отклонена',
   prereg: 'Предрегистрация',
-  alumni: 'Бывший участник',
-  departed: 'Ушёл',
+  former: 'Бывший гоблин',
   protector: 'Защитник',
   banned: 'Заблокирован',
   selfbanned: 'Заблокировал бота',
@@ -94,6 +93,6 @@ export const ROLE_RANK = { super: 3, adminPlus: 2, admin: 1 };
 export const COUNCIL_ROLES = ['admin', 'adminPlus', 'super'];
 
 /** То же, что GRANTABLE_ROLES в боте: состояния, которые ставят сами флоу, руками не выдаются. */
-export const GRANTABLE_ROLES = ['goblin', 'preapproved', 'friend', 'polls', 'adminPolls', 'adminKs', 'archivist', 'alumni', 'admin', 'adminPlus'];
+export const GRANTABLE_ROLES = ['goblin', 'preapproved', 'friend', 'polls', 'adminPolls', 'adminKs', 'archivist', 'admin', 'adminPlus'];
 
 export const TROPHY_TITLES = { sbp_payment: 'Право на СБП', years_of_service: 'Старожил' };

@@ -31,7 +31,7 @@ const KNOWN_ROLES = [
   'adminPolls',
   'adminKs',
   'archivist',
-  'alumni',
+  'former', // был своим и ушёл: доступа нет
   'selfBanned',
   'banned',
 ] as const;
@@ -148,7 +148,6 @@ export const GRANTABLE_ROLES: ReadonlyArray<{ role: KnownRole; label: string }> 
   { role: 'adminPolls', label: '📊 adminPolls' },
   { role: 'adminKs', label: '🚀 adminKs' },
   { role: 'archivist', label: '🗄 archivist' },
-  { role: 'alumni', label: '🎓 alumni' },
   { role: 'admin', label: '🛠 admin' },
   { role: 'adminPlus', label: '🛠 adminPlus' },
   { role: 'banned', label: '🚫 banned' },

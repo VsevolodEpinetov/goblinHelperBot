@@ -4,7 +4,7 @@ import { featureConfig } from '../../core/config';
 import { logger, metrics } from '../../core/observability';
 import { db } from '../../db/client';
 import { getRolesForUser } from '../../db/repos/user-roles';
-import { hasAllArchiveAccess, isStaff } from '../../shared/user-status';
+import { hasAllArchiveAccess, isFormerMember, isStaff } from '../../shared/user-status';
 import {
   findCollectionByChatId,
   hasCollectionAccess,
@@ -112,6 +112,16 @@ export function registerInvitationHandlers(bot: Telegraf): void {
     const mainGroupId = featureConfig().mainGroupId;
     if (mainGroupId && chatId === mainGroupId) {
       const roles = await getRolesForUser(db, userId);
+      if (isFormerMember(roles)) {
+        logger.info({ userId }, 'main-group join: denied (former member)');
+        metrics.incr('invitations.main_join_denied');
+        await declineAndNotify(
+          ctx,
+          userId,
+          '🌑 В логово не пустил: сейчас ты не с нами. Захочешь вернуться, напиши @glavgoblin.',
+        );
+        return;
+      }
       // Friends and staff belong in the lair without a payment on file.
       const allowed = hasAllArchiveAccess(roles) || (await userHasAnyPaidAccess(userId));
       if (!allowed) {

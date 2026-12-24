@@ -22,6 +22,7 @@ const LEFT = 5;
 const NEWBIE = 6;
 const TRANSFER = 7;
 const SECOND = 8;
+const FORMER = 9;
 
 const refusal = (code: number) =>
   Object.assign(new Error(String(code)), { response: { error_code: code } });
@@ -43,6 +44,7 @@ describe('должники и напоминания', () => {
       [NEWBIE]: 'pending',
       [TRANSFER]: 'goblin',
       [SECOND]: 'goblin',
+      [FORMER]: 'former',
     };
     const ids = Object.keys(roles).map(Number);
     await db('users').insert(ids.map((id) => ({ id, first_name: `Гоблин ${id}` })));
@@ -83,7 +85,7 @@ describe('должники и напоминания', () => {
     await cleanup();
   });
 
-  it('должник сидит в группе и не платил; совет, друзья, ушедшие и новички не в счёт', async () => {
+  it('должник сидит в группе и не платил; совет, друзья, ушедшие, бывшие и новички не в счёт', async () => {
     const debtors = await listDebtors(PERIOD);
     expect(debtors.map((debtor) => debtor.userId).sort()).toEqual([DEBTOR, TRANSFER, SECOND]);
     expect(debtors.find((debtor) => debtor.userId === DEBTOR)?.lastPeriod).toBe('2026_11');
@@ -104,6 +106,20 @@ describe('должники и напоминания', () => {
     await sendDueReminders({ send, now: MIDDLE });
     expect(send).toHaveBeenCalledOnce();
     expect(send).toHaveBeenCalledWith(expect.objectContaining({ userId: DEBTOR }));
+  });
+
+  it('в декабре 2026 пишет один раз и не грозит исключением', async () => {
+    await switchReminders(true);
+    await db('months').insert({ period: '2026_12', type: 'regular', chat_id: '-1009' });
+    await setDeferral({ actorId: COUNCIL, userId: SECOND, until: PERIOD });
+    const send = vi.fn(async (_message: { userId: number; text: string }) => undefined);
+    await sendDueReminders({ send, now: new Date('2026-12-26T13:00:00+03:00') });
+    expect(send).not.toHaveBeenCalled();
+    await sendDueReminders({ send, now: new Date('2026-12-27T13:00:00+03:00') });
+    await sendDueReminders({ send, now: new Date('2026-12-28T13:00:00+03:00') });
+    const messages = send.mock.calls.map(([message]) => message);
+    expect(messages.map((message) => message.userId).sort()).toEqual([DEBTOR, PAID, TRANSFER]);
+    expect(messages.every((message) => !message.text.includes('убрать'))).toBe(true);
   });
 
   it('истёкшая и снятая отсрочка больше не держит', async () => {

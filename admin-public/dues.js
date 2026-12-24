@@ -54,7 +54,7 @@ export function duesView(data) {
         ${reminderHint(data)}
       </div>
       <dl class="due-texts">
-        ${reminders.planned.map((planned) => html`<dt>${planned.day} ${genitive(reminders.period)}</dt><dd>${planned.text}</dd>`)}
+        ${reminders.planned.map((planned) => html`<dt>${planned.day} ${genitive(planned.period)}</dt><dd>${planned.text}</dd>`)}
       </dl>
     </div>
     <div class="ops-group-head">${icon('wallet')}Сидят в группе без ${genitive(data.period)}</div>

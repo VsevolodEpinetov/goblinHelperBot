@@ -7,7 +7,6 @@ export type StatusCode =
   | 'banned'
   | 'admin'
   | 'super'
-  | 'alumni'
   | 'friend';
 
 export interface StatusDisplay {
@@ -23,7 +22,6 @@ const PRIORITY: ReadonlyArray<{ role: string; display: StatusDisplay }> = [
   { role: 'super', display: { code: 'super', emoji: '👑', text: 'Супер-админ' } },
   { role: 'adminPlus', display: { code: 'admin', emoji: '🛠️', text: 'Админ Plus' } },
   { role: 'admin', display: { code: 'admin', emoji: '🛠️', text: 'Админ' } },
-  { role: 'alumni', display: { code: 'alumni', emoji: '🎓', text: 'Выпускник' } },
   { role: 'friend', display: { code: 'friend', emoji: '🤝', text: 'Друг логова' } },
   { role: 'preapproved', display: { code: 'preapproved', emoji: '✅', text: 'Одобрен' } },
   // `goblin` — the legacy base "approved member" role (old JS bot). Treated
@@ -79,7 +77,6 @@ export function hasAllArchiveAccess(roles: readonly string[]): boolean {
 const APPROVED_ROLES = new Set([
   'preapproved',
   'goblin', // legacy base member role — see PRIORITY note above.
-  'alumni',
   'friend',
   'regular',
   'plus',
@@ -90,10 +87,15 @@ const APPROVED_ROLES = new Set([
 
 /**
  * True if the user is past the gate — an approved member (paid, approved,
- * alumnus, friend, or staff), as opposed to a newbie/pending/rejected/banned
+ * friend, or staff), as opposed to a newbie/pending/rejected/banned
  * outsider. Use this to authorize member-only callbacks: a hidden menu is not a
  * security boundary, so every member callback must check this itself.
  */
 export function isApprovedMember(roles: readonly string[]): boolean {
   return roles.some((r) => APPROVED_ROLES.has(r));
+}
+
+/** Был своим и ушёл. Старые оплаты остаются за ним, но дверь в общую группу они не открывают. */
+export function isFormerMember(roles: readonly string[]): boolean {
+  return roles.includes('former') && !isApprovedMember(roles);
 }

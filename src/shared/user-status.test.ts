@@ -4,6 +4,7 @@ import {
   getStatusDisplay,
   hasAllArchiveAccess,
   isApprovedMember,
+  isFormerMember,
   isFriend,
   isMember,
   isStaff,
@@ -86,9 +87,11 @@ describe('shared.user-status.isMember', () => {
 });
 
 describe('shared.user-status.isApprovedMember', () => {
-  it('true for preapproved / alumni / paid / staff', () => {
+  it('true for preapproved / paid / staff', () => {
     expect(isApprovedMember(['preapproved'])).toBe(true);
-    expect(isApprovedMember(['alumni'])).toBe(true);
+    expect(isApprovedMember(['former'])).toBe(false);
+    expect(isFormerMember(['former'])).toBe(true);
+    expect(isFormerMember(['former', 'preapproved'])).toBe(false);
     expect(isApprovedMember(['regular'])).toBe(true);
     expect(isApprovedMember(['plus'])).toBe(true);
     expect(isApprovedMember(['super'])).toBe(true);

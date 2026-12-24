@@ -44,8 +44,7 @@ async function renderStartByStatus(ctx: Context, roles: readonly string[]): Prom
   const status = getStatusDisplay(roles);
 
   switch (status.code) {
-    case 'preapproved':
-    case 'alumni': {
+    case 'preapproved': {
       const period = formatPeriod(currentPeriod());
       const paid = !!(await db('user_groups').where({ user_id: ctx.from.id, period }).first());
       await editOrReply(

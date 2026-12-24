@@ -28,10 +28,10 @@ export interface DuesPage {
   period: string;
   reminders: {
     on: boolean;
-    /** Месяц, к которому относятся даты и тексты: текущий или первый, где правило действует. */
+    /** Месяц правила: текущий или первый, где оно действует. */
     period: string;
     onSale: boolean;
-    planned: Array<{ stage: ReminderStage; day: number; text: string }>;
+    planned: Array<{ period: string; stage: ReminderStage; day: number; text: string }>;
     /** Сколько человек получат сообщение, если рассылка работает прямо сейчас. */
     dueNow: number;
   };
@@ -69,7 +69,9 @@ export async function readDues(): Promise<DuesPage> {
       on,
       period: reminderPeriod,
       onSale,
-      planned: remindersFor(reminderPeriod).map(({ stage, day, text }) => ({ stage, day, text })),
+      planned: [...new Set([period, reminderPeriod])].flatMap((month) =>
+        remindersFor(month).map(({ stage, day, text }) => ({ period: month, stage, day, text })),
+      ),
       dueNow: due
         ? debtors.filter((debtor) => awaitsReminder(debtor, due.reminder.stage)).length
         : 0,

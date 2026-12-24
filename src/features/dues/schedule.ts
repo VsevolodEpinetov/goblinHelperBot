@@ -16,6 +16,9 @@ export interface PlannedReminder {
 /** С этого месяца действует правило «не оплатил — уходишь из группы». */
 export const FIRST_PERIOD = '2027_01';
 
+/** Месяц перед правилом: одно мягкое напоминание, из группы за него не убирают. */
+const WARM_UP_PERIOD = '2026_12';
+
 const SEND_FROM_HOUR = 12;
 const SEND_UNTIL_HOUR = 21;
 const CATCH_UP_DAYS = 2;
@@ -46,6 +49,17 @@ export function shiftPeriod(period: string, months: number): string {
 }
 
 export function remindersFor(period: string): PlannedReminder[] {
+  if (period < WARM_UP_PERIOD) return [];
+  if (period === WARM_UP_PERIOD) {
+    return [
+      {
+        stage: 'end',
+        day: 27,
+        lastDay: 31,
+        text: 'Привет! Декабрь заканчивается, а оплаты от тебя пока не видно. Если вылетело из головы, до 31-го ещё можно успеть. А если в этом месяце не до STLек, ничего страшного, увидимся в январе. С наступающим!',
+      },
+    ];
+  }
   const { month } = parsePeriod(period);
   const [name, genitive] = nameOf(month);
   const [, nextGenitive] = nameOf(month + 1);
@@ -62,13 +76,13 @@ export function remindersFor(period: string): PlannedReminder[] {
       stage: 'middle',
       day: 15,
       lastDay: 15 + CATCH_UP_DAYS,
-      text: `И вновь привет! Уже середина ${genitive}, а оплаты от тебя не видно. Если вылетело из головы, то сейчас самое время внести оплату.`,
+      text: `И вновь привет! Уже середина ${genitive}, а оплаты от тебя не видно. Если вылетело из головы, то сейчас самое время.`,
     },
     {
       stage: 'end',
       day: 27,
       lastDay: 31,
-      text: `${capital(name)} заканчивается, а от тебя ни оплаты, ни каких-либо сообщений. Если до конца месяца оплаты не будет, то 1 ${nextGenitive}, к сожалению, мне придется убрать тебя из группы. Если возникли какие-то трудности, то напиши @glavgoblin`,
+      text: `${capital(name)} заканчивается, а оплаты от тебя всё нет. Если до конца месяца её не будет, то 1 ${nextGenitive}, к сожалению, мне придётся убрать тебя из группы. Если возникли какие-то трудности, напиши @glavgoblin`,
     },
   ];
 }
@@ -78,7 +92,7 @@ export function reminderNow(now: Date): { period: string; reminder: PlannedRemin
   const moscow = new Date(now.getTime() + MSK_OFFSET_MS);
   const period = formatPeriod({ year: moscow.getUTCFullYear(), month: moscow.getUTCMonth() + 1 });
   const hour = moscow.getUTCHours();
-  if (period < FIRST_PERIOD || hour < SEND_FROM_HOUR || hour >= SEND_UNTIL_HOUR) return null;
+  if (hour < SEND_FROM_HOUR || hour >= SEND_UNTIL_HOUR) return null;
   const day = moscow.getUTCDate();
   const reminder = remindersFor(period).find((item) => day >= item.day && day <= item.lastDay);
   return reminder ? { period, reminder } : null;
