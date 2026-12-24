@@ -109,6 +109,41 @@
 .cols-members {
   --cols: minmax(160px, 1.4fr) minmax(120px, 1fr) 150px 72px 72px 120px;
 }
+.cols-dues {
+  --cols: minmax(150px, 1fr) 140px minmax(150px, 1fr) minmax(230px, auto);
+}
+.due-plan {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  padding: 14px 24px 18px;
+}
+.due-switch {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.due-switch .queue-switch {
+  flex: none;
+  margin-left: 0;
+}
+.due-texts {
+  display: grid;
+  grid-template-columns: max-content minmax(0, 76ch);
+  gap: 8px 16px;
+  margin: 0;
+}
+.due-texts dt {
+  color: var(--text3);
+}
+.due-texts dd {
+  margin: 0;
+}
+.due-traces {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 10px;
+}
 .cols-members-narrow {
   --cols: minmax(160px, 1fr) minmax(120px, 1fr);
 }

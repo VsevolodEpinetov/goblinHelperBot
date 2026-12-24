@@ -4,6 +4,7 @@ import { bot } from '../core/bot';
 import { db } from '../db/client';
 import { getRolesForUser } from '../db/repos/user-roles';
 import { listAudit, recordAudit, type AuditKind } from '../features/audit';
+import { readDeferral } from '../features/dues/service';
 
 import {
   MANUAL_TROPHIES,
@@ -59,6 +60,7 @@ import {
   thisPeriod,
   periodShift,
 } from './data';
+import { deferChoices, deferMember, readDues, toggleReminders } from './dues';
 import { expel, pardon, readExpulsion } from './expulsions';
 import {
   HttpError,
@@ -355,13 +357,33 @@ export function buildRoutes(): Record<string, Handler> {
     'GET /api/member': council(async (ctx) => {
       const member = await readMember(idParam(ctx.url));
       if (!member) throw new HttpError(404, 'not_found', 'Человек не найден');
-      const [chats, expulsion, collections, paidCollections] = await Promise.all([
+      const [chats, expulsion, collections, paidCollections, until] = await Promise.all([
         chatsOfPerson(member.id),
         readExpulsion(member.id),
         collectionsOfPerson(member.id),
         collectionsOfPayments(member.id),
+        readDeferral(member.id, thisPeriod()),
       ]);
-      return { body: { ...member, chats, expulsion, collections, paidCollections } };
+      const deferral = { until, choices: deferChoices() };
+      return { body: { ...member, chats, expulsion, collections, paidCollections, deferral } };
+    }),
+
+    'GET /api/dues': council(async () => ({ body: await readDues() })),
+
+    'POST /api/dues/reminders': council(async (ctx, viewer) => {
+      const { on } = parse(z.object({ on: z.boolean() }), ctx.body);
+      await toggleReminders({ actorId: viewer.userId, on });
+      return { body: { ok: true } };
+    }),
+
+    /** Отсрочка по названный месяц включительно; null снимает её. */
+    'POST /api/dues/defer': council(async (ctx, viewer) => {
+      const body = parse(
+        z.object({ id: z.number().int().positive(), until: PERIOD.nullable() }),
+        ctx.body,
+      );
+      await deferMember({ actorId: viewer.userId, userId: body.id, until: body.until });
+      return { body: { ok: true } };
     }),
 
     /** Выгнать отовсюду. Работает и для того, кого бот не знает: id берётся из состава чата. */

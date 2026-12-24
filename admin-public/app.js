@@ -46,6 +46,7 @@ import {
 import { queueView } from './queue.js';
 import { chosenWinners, picks, votingView } from './voting.js';
 import { RECHECK_HINT, recheckControl } from './recheck.js';
+import { deferText, duesView, switchOnQuestion } from './dues.js';
 import { chatDrawer } from './rosters.js';
 import {
   applicationDrawer,
@@ -91,7 +92,10 @@ const SECTIONS = [
   },
   {
     title: 'Люди',
-    items: [{ key: 'members', label: 'Участники', icon: 'users' }],
+    items: [
+      { key: 'members', label: 'Участники', icon: 'users' },
+      { key: 'dues', label: 'Не оплатили', icon: 'wallet' },
+    ],
   },
   {
     title: 'Логово',
@@ -237,6 +241,7 @@ function listPath(tab) {
   if (tab === 'applications') return `/api/applications?status=${query.get('status') ?? 'pending'}`;
   if (tab === 'sbp') return `/api/sbp?status=${query.get('status') ?? 'pending'}`;
   if (tab === 'members') return '/api/members';
+  if (tab === 'dues') return '/api/dues';
   if (tab === 'months') return '/api/months';
   if (tab === 'releases') return '/api/releases';
   if (tab === 'queue') return '/api/queue';
@@ -374,6 +379,7 @@ function bodyMarkup(tab, data) {
   if (tab === 'applications') return applicationsView(data);
   if (tab === 'sbp') return sbpView(data);
   if (tab === 'members') return membersView();
+  if (tab === 'dues') return duesView(data);
   if (tab === 'months') return monthsView(data);
   if (tab === 'releases') return releasesView(data);
   if (tab === 'queue') return queueView(data);
@@ -772,6 +778,30 @@ const expelText = (name, inChats) =>
   `Выгнать ${name} из всех чатов логова? ${inChats ? `Сейчас он состоит в ${inChats}.` : 'Сейчас он ни в одном не состоит, но войти уже не сможет.'} Бот перестанет ему отвечать. Где бот сам админ, человек вылетит сразу, остальные чаты закроет Гоблин Шеф в течение часа.`;
 const expelDone = (state) =>
   `Выгнан. Закрыто чатов: ${state.done} из ${state.total}, остальные закроет Гоблин Шеф в течение часа`;
+
+async function switchReminders(button) {
+  const on = button.getAttribute('aria-checked') !== 'true';
+  if (on) {
+    const text = switchOnQuestion(Number(button.dataset.dueNow));
+    if (!(await confirmDialog({ text, confirmLabel: 'Включить', cancelLabel: 'Отмена' }))) return;
+  }
+  await mutate(
+    button,
+    '/api/dues/reminders',
+    { on },
+    on ? 'Напоминания включены' : 'Напоминания выключены',
+  );
+}
+
+function deferDue(button) {
+  const until = button.getAttribute('aria-pressed') === 'true' ? null : button.dataset.until;
+  return mutate(
+    button,
+    '/api/dues/defer',
+    { id: Number(button.dataset.dueDefer), until },
+    until ? deferText(until) : 'Отсрочка снята',
+  );
+}
 
 const openMember = () => cache.get(drawerPath('members', params().get('id')));
 const openItem = (tab) => cache.get(drawerPath(tab, params().get('id')));
@@ -1577,6 +1607,10 @@ document.addEventListener('click', async (event) => {
     state.grant.scrollKind = kindButton.dataset.scrollKind;
     return render();
   }
+  const remindersSwitch = target.closest('[data-due-reminders]');
+  if (remindersSwitch) return switchReminders(remindersSwitch);
+  const deferButton = target.closest('[data-due-defer]');
+  if (deferButton) return deferDue(deferButton);
   const deskRow = target.closest('[data-open-tab]');
   if (deskRow)
     return navigate({

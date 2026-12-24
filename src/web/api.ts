@@ -1,6 +1,7 @@
 import { CHAT_XP_LIMITS } from '../core/middleware/xp-on-message';
 import { logger } from '../core/observability';
 import { db } from '../db/client';
+import { readDeferral } from '../features/dues/service';
 import { service as invitations } from '../features/invitations/service';
 import { getKickstarterFiles, hasUserPurchased } from '../features/kickstarters/repo';
 import { purchaseWithScroll, XP_FOR_KICKSTARTER_PURCHASE } from '../features/kickstarters/service';
@@ -276,9 +277,11 @@ export function buildRoutes(
           username: session.username ?? null,
           approved: goblin.approved,
           paidCurrent: goblin.paidCurrent,
-          // Плашка «месяц не оплачен»: только принятым, кто за него ещё не платил.
+          // Плашка «месяц не оплачен»: только принятым, кто за него ещё не платил и без отсрочки.
           due:
-            goblin.approved && !goblin.paidCurrent
+            goblin.approved &&
+            !goblin.paidCurrent &&
+            !(await readDeferral(session.userId, currentPeriod()))
               ? { first: !goblin.everPaid, daysLeft: daysLeftInMonth() }
               : null,
           // Чужака мини-апка отправляет в бота на обряд: имя бота у стенда и прода разное.

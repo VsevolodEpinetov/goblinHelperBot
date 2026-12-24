@@ -22,7 +22,7 @@ export interface Person {
   username: string | null;
 }
 
-function person(row: {
+export function person(row: {
   id: number | string;
   first_name?: string | null;
   last_name?: string | null;

@@ -17,6 +17,7 @@ import {
   userCell,
 } from './format.js';
 import { mediaSrc } from './cover.js';
+import { deferControl } from './dues.js';
 
 const waitingTime = (iso) => html`<span class="num">${ago(iso).replace(' назад', '')}</span>`;
 const closeButton = html`<button class="ops-btn ghost icon" data-close title="Закрыть (Esc)" aria-label="Закрыть">${icon('x')}</button>`;
@@ -314,6 +315,16 @@ export function membersTable(data) {
   </div>`;
 }
 
+/** Отсрочка: совет и друзья логова не платят, им она ни к чему. */
+function deferralBlock(member) {
+  if (member.roles.some((role) => [...COUNCIL_ROLES, 'friend'].includes(role))) return '';
+  return html`<div class="stack">
+    <h3 class="section-title">Отсрочка до конца</h3>
+    ${deferControl({ userId: member.id, until: member.deferral.until, choices: member.deferral.choices })}
+    <span class="ops-hint">Бот не напоминает об оплате, из группы за неоплату не убираем. В каналы месяца без оплаты не пускаем.</span>
+  </div>`;
+}
+
 /** Изгнание: человека убирают из всех чатов логова. Что уже сделано, видно по счётчикам. */
 function expulsionBlock(member) {
   const expulsion = member.expulsion;
@@ -392,6 +403,7 @@ function memberSection(member, sub, context) {
       <dt>Свитки</dt><dd>простых <span class="num">${member.scrolls.common}</span>, редких <span class="num">${member.scrolls.rare}</span></dd>
       ${member.application ? html`<dt>Заявка</dt><dd><a href="?tab=applications&status=${member.application.status}&id=${member.application.id}" data-tab-link>№${member.application.id}</a></dd>` : ''}
     </dl>
+    ${deferralBlock(member)}
     <div class="stack">
       <h3 class="section-title">Роли</h3>
       <div class="list">
@@ -870,6 +882,10 @@ export function journalAction(entry) {
     'sbp.already_owned': 'Перевод не зачтён: доступ уже есть',
     'sbp.close': 'Закрыл перевод без сообщения',
     'member.expel': 'Выгнал отовсюду',
+    'due.defer': 'Дал отсрочку',
+    'due.defer_cancel': 'Снял отсрочку',
+    'due.reminders_on': 'Включил напоминания об оплате',
+    'due.reminders_off': 'Выключил напоминания об оплате',
     'member.pardon': 'Снял изгнание',
     'role.grant': role === 'banned' ? 'Заблокировал' : 'Выдал роль',
     'role.remove': role === 'banned' ? 'Разблокировал' : 'Снял роль',
@@ -919,6 +935,8 @@ export function journalDetail(entry) {
     case 'sbp.close':
     case 'sbp.already_owned':
       return `№${detail.paymentId} · ${detail.collection ? `коллекция «${detail.collection}»` : month(detail.period, detail.tier)}`;
+    case 'due.defer':
+      return `по ${periodLabel(detail.until)}`;
     case 'member.expel':
       return `чатов ${detail.chats}`;
     case 'role.grant':

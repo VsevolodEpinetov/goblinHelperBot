@@ -18,6 +18,7 @@ import { db } from './db/client';
 import * as adminFeature from './features/admin';
 import * as autopilotFeature from './features/autopilot';
 import * as commonFeature from './features/common';
+import * as duesFeature from './features/dues';
 import * as invitationsFeature from './features/invitations';
 import { getKickstarterScenes, register as registerKickstarters } from './features/kickstarters';
 import * as lairDoorFeature from './features/lair-door';
@@ -115,6 +116,7 @@ async function main(): Promise<void> {
   const stop = async (signal: NodeJS.Signals): Promise<void> => {
     logger.info({ signal }, 'Stopping bot');
     autopilotFeature.stop();
+    duesFeature.stop();
     try {
       bot.stop(signal);
     } catch {
@@ -155,6 +157,7 @@ async function main(): Promise<void> {
     // must be, alerting the admin chat on failures.
     // Петля автопилота стартует после launch: ей нужен живой telegram-клиент.
     autopilotFeature.start(bot);
+    duesFeature.start(bot);
     const botId = bot.botInfo?.id;
     if (botId) {
       void reportConfigHealthOnBoot(bot.telegram, fc, botId).catch((err) =>
