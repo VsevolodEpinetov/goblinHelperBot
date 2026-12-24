@@ -1,6 +1,7 @@
 import { CHAT_XP_LIMITS } from '../core/middleware/xp-on-message';
 import { logger } from '../core/observability';
 import { db } from '../db/client';
+import { service as invitations } from '../features/invitations/service';
 import { getKickstarterFiles, hasUserPurchased } from '../features/kickstarters/repo';
 import { purchaseWithScroll, XP_FOR_KICKSTARTER_PURCHASE } from '../features/kickstarters/service';
 import { XP_FOR_UPGRADE, xpForSubscriptionPayment } from '../features/payments/service';
@@ -23,7 +24,7 @@ import { canPayViaSbp } from '../shared/achievements';
 import { TIERS } from '../shared/loyalty-config';
 import { isHistoricalPeriod, parsePeriod } from '../shared/period';
 import { computePrice } from '../shared/pricing';
-import { isStaff } from '../shared/user-status';
+import { hasAllArchiveAccess, isStaff } from '../shared/user-status';
 
 import { readAvatars } from './avatars';
 import {
@@ -654,6 +655,41 @@ export function buildRoutes(
           }),
         },
       };
+    },
+
+    /** Личный ключ в канал своего месяца — тот же, что бот даёт после оплаты. */
+    'POST /api/month/enter': async ({ bearer, body }) => {
+      const gate = await withMember(bearer);
+      if (!gate.ok) return gate.reply;
+      const period = readField(body, 'period');
+      const tier = readField(body, 'tier');
+      if (!/^\d{4}_\d{2}$/.test(period) || (tier !== 'regular' && tier !== 'plus')) {
+        return deny('bad_request', 400);
+      }
+      const userId = gate.session.userId;
+      const month = (await readShelf(userId, true)).find((item) => item.period === period);
+      if (!month?.owned.includes(tier)) return deny('month_not_owned', 403);
+      try {
+        const key = await invitations.getOrCreateInvitationLink({ userId, period, type: tier });
+        return key.status === 'no_chat' ? deny('no_month', 404) : { body: { url: key.link } };
+      } catch {
+        return deny('failed', 503);
+      }
+    },
+
+    /** Ключ в общую группу: тем, за кем числится хоть один архив. */
+    'POST /api/group/enter': async ({ bearer }) => {
+      const found = await withGoblin(bearer);
+      if (!found) return deny('no_session');
+      const { goblin, session } = found;
+      if (!goblin.approved) return deny('locked', 403);
+      if (!goblin.everPaid && !hasAllArchiveAccess(goblin.roles)) return deny('group_unpaid', 403);
+      try {
+        const key = await invitations.createMainGroupLink(session.userId);
+        return key.status === 'created' ? { body: { url: key.link } } : deny('failed', 503);
+      } catch {
+        return deny('failed', 503);
+      }
     },
 
     /** Купить месяц за звёзды: сервер считает цену и отдаёт ссылку-инвойс. */

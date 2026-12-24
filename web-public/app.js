@@ -111,6 +111,8 @@
     not_owned: 'Этот кикстартер не твой: сначала его надо получить.',
     tier_unavailable: 'Этот уровень для этого месяца не продаётся.',
     not_approved: 'Совет ещё не допустил тебя.',
+    month_not_owned: 'Этот месяц ещё не твой: сначала возьми архив.',
+    group_unpaid: 'В общую группу пускают после первого оплаченного архива.',
     no_access: 'Доступа в эту коллекцию за тобой нет.',
     not_for_sale: 'Эта коллекция сейчас не продаётся.',
     sold_out: 'Места в этой коллекции кончились.',
@@ -378,7 +380,12 @@
             ]),
           ].concat(tier.gives.map(function (line) {
             return el('div', { class: 'pick__prop' }, [el('u', { text: '+' }), el('span', { text: line })]);
-          }))),
+          })).concat([
+            el('button', {
+              class: 'btn btn--ghost btn--sm cut-s pick__door', type: 'button', text: 'Войти в канал',
+              onclick: function (event) { takeKey(event.currentTarget, '/api/month/enter', { period: month.period, tier: tier.tier }); },
+            }),
+          ])),
         ]);
       }
       var on = chosen && tier.tier === chosen.tier;
@@ -465,6 +472,42 @@
     setBack(goShelf);
     if (chosen) setMain({ text: buyText, onClick: function () { buy(mainControl(buyText)); } });
     hideNav();
+  }
+
+  // Ключ личный: сервер выписывает ссылку, телеграм открывает её, заявку одобряет бот.
+  function takeKey(button, path, payload) {
+    var label = button.textContent;
+    button.disabled = true;
+    button.textContent = 'Несу ключ…';
+    api(path, { method: 'POST', body: payload })
+      .then(function (reply) { openLink(reply.url); })
+      .catch(alertError)
+      .then(function () { button.disabled = false; button.textContent = label; });
+  }
+
+  // То, для чего нужен чат, живёт в боте: ссылка сразу запускает нужное.
+  function botButton(text, start) {
+    if (!state.me.botUrl) return null;
+    return el('button', {
+      class: 'btn btn--ghost btn--sm cut-s', type: 'button', text: text,
+      onclick: function () { openLink(state.me.botUrl + '?start=' + start); },
+    });
+  }
+
+  function doorsPanel() {
+    return el('div', { class: 'panel cut' }, [
+      el('div', { class: 'panel__in' }, [
+        el('div', { class: 'panel__head' }, [el('b', { text: 'Двери логова' })]),
+        el('div', { class: 'stack' }, [
+          el('button', {
+            class: 'btn btn--ghost btn--sm cut-s', type: 'button', text: 'Войти в общую группу',
+            onclick: function (event) { takeKey(event.currentTarget, '/api/group/enter', {}); },
+          }),
+          botButton('Собрать свой рейд', 'raid_new'),
+          botButton('Взять гостинец', 'gift'),
+        ].filter(Boolean)),
+      ]),
+    ]);
   }
 
   // 1 студия, 2 студии, 5 студий.
@@ -865,7 +908,7 @@
         state.shelf = results[1];
         state.tab = 'shelf';
         drawRank();
-        draw();
+        land();
       })
       .catch(function () { boot(); });
   }
@@ -1144,7 +1187,7 @@
           ]),
         ]),
       ]),
-    ].concat([boardSlot()]).concat(ladder).concat([
+    ].concat([doorsPanel(), boardSlot()]).concat(ladder).concat([
       el('div', { class: 'panel cut' }, [
         el('div', { class: 'panel__in' }, [
           el('div', { class: 'panel__head' }, [
@@ -1596,6 +1639,9 @@
         query: '', shown: KS_PAGE,
       };
       drawKickstarters();
+      var asked = (data.items || []).filter(function (ks) { return ks.id === state.ksAsked; })[0];
+      state.ksAsked = null;
+      if (asked) openKickstarter(asked);
     }).catch(function (err) {
       var text = err && err.message === 'locked'
         ? 'Кикстартеры открыты только своим.'
@@ -1943,7 +1989,7 @@
         || state.raids.filter(function (r) { return r.status === 'open'; })[0];
       if (!raid) {
         show(el('div', { class: 'stack' }, [
-          message('Рейдов нет', 'Сейчас никто не собирает. Рейд заводят в боте: «Рейды» → «Собрать».'),
+          message('Рейдов нет', 'Сейчас никто не собирает. Можешь начать первым.', botButton('Собрать свой рейд', 'raid_new')),
           backButton(),
         ]));
         setBack(goShelf);
@@ -2003,7 +2049,9 @@
     if (raid.chatUrl) {
       nodes.push(el('button', { class: 'btn btn--ghost btn--sm cut-s', text: 'Карточка в группе', onclick: function () { if (tg) tg.openTelegramLink(raid.chatUrl); } }));
     }
-    nodes.push(el('div', { class: 'hint', style: 'text-align:center', text: 'Договариваются в группе логова. Завершает и отменяет рейд организатор в боте.' }));
+    nodes.push(el('div', { class: 'hint', style: 'text-align:center', text: raid.isOrganizer ? 'Договариваются в группе логова.' : 'Договариваются в группе логова. Завершает и отменяет рейд организатор.' }));
+    if (raid.isOrganizer && (open || raid.status === 'closed')) nodes.push(botButton('Завершить или отменить рейд', 'raid_' + raid.id));
+    else nodes.push(botButton('Собрать свой рейд', 'raid_new'));
 
     if (others.length) {
       nodes.push(el('div', { class: 'panel cut' }, [
@@ -2024,7 +2072,7 @@
       ]));
     }
     nodes.push(backButton());
-    show(el('div', { class: 'stack' }, nodes));
+    show(el('div', { class: 'stack' }, nodes.filter(Boolean)));
     setBack(goShelf);
     renderNav();
   }
@@ -2137,6 +2185,27 @@
 
   // ---------- вход -------------------------------------------------------
 
+  // Куда зайти: бот кладёт раздел в адрес (?go=raids), ссылка из группы — в start_param.
+  // Срабатывает один раз, дальше человек ходит сам.
+  var landing = new URLSearchParams(window.location.search).get('go')
+    || (tg && tg.initDataUnsafe && tg.initDataUnsafe.start_param) || '';
+
+  function land() {
+    var target = landing;
+    landing = '';
+    var card = /^(raid|ks)_(\d+)$/.exec(target);
+    if (!state.me.approved) return draw();
+    if (card && card[1] === 'raid') return openRaids(Number(card[2]));
+    if (card) state.ksAsked = Number(card[2]);
+    if (target === 'month') {
+      var month = (state.shelf.months || []).filter(function (item) { return item.isCurrent; })[0];
+      if (month) return openMonth(month);
+    }
+    if (card || target === 'kickstarters') state.tab = 'kickstarters';
+    else if (['sheet', 'collections', 'bag', 'raids'].indexOf(target) !== -1) state.tab = target;
+    draw();
+  }
+
   function boot() {
     if (!tg || !tg.initData) {
       return show(message(
@@ -2157,7 +2226,7 @@
           state.me = results[0];
           state.shelf = results[1];
           drawRank();
-          draw();
+          land();
         });
       })
       .catch(function (err) {

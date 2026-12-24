@@ -496,3 +496,4 @@ button.pick { display: block; width: 100%; border: 0; text-align: left; color: i
 .duebar button { flex: none; min-height: 40px; padding: 0 14px; border: 0; background: var(--go); color: #0a1003; font-family: var(--display); font-style: italic; font-size: 15px; cursor: pointer; -webkit-tap-highlight-color: transparent; }
 .duebar button:active { background: var(--go-deep); }
 .duebar--soon { border-bottom-color: var(--alert); }
+.pick__door { margin-top: 12px; }

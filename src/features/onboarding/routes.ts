@@ -9,7 +9,11 @@ import { currentPeriod, formatPeriod } from '../../shared/period';
 import { getStatusDisplay, isApprovedMember } from '../../shared/user-status';
 import { startCollectionSbp } from '../collections/sbp';
 import { renderKickstarterCard } from '../kickstarters/actions';
+import { livesInMiniApp, sendToCard, sendToLair } from '../lair-door';
+import { giveGift } from '../promo/routes';
 import { renderRaidCard } from '../raids/actions';
+import { getRaidById } from '../raids/repo';
+import { RAID_CHAIN } from '../raids/scene-chain';
 import { startMonthSbp } from '../subscriptions/sbp-start';
 
 import {
@@ -36,6 +40,7 @@ const PENDING_TEXT =
  */
 async function renderStartByStatus(ctx: Context, roles: readonly string[]): Promise<void> {
   if (!ctx.from) return;
+  if (livesInMiniApp(roles)) return sendToLair(ctx);
   const status = getStatusDisplay(roles);
 
   switch (status.code) {
@@ -104,12 +109,25 @@ async function handleStartPayload(
   if (!isApprovedMember(roles)) return false;
   const raidMatch = /^raid_(\d+)$/.exec(payload);
   if (raidMatch) {
-    await renderRaidCard(ctx, Number(raidMatch[1]));
+    const raidId = Number(raidMatch[1]);
+    // Завершает и отменяет рейд организатор, и пока только в боте.
+    const organizes = (await getRaidById(db, raidId))?.createdBy === ctx.from?.id;
+    if (livesInMiniApp(roles) && !organizes) await sendToCard(ctx, 'raid', raidId);
+    else await renderRaidCard(ctx, raidId);
     return true;
   }
   const ksMatch = /^ks_(\d+)$/.exec(payload);
   if (ksMatch) {
-    await renderKickstarterCard(ctx, Number(ksMatch[1]));
+    if (livesInMiniApp(roles)) await sendToCard(ctx, 'ks', Number(ksMatch[1]));
+    else await renderKickstarterCard(ctx, Number(ksMatch[1]));
+    return true;
+  }
+  if (payload === 'raid_new') {
+    await (ctx as unknown as Scenes.SceneContext).scene.enter(RAID_CHAIN.steps[0]!);
+    return true;
+  }
+  if (payload === 'gift') {
+    await giveGift(ctx);
     return true;
   }
   const monthSbp = /^monsbp_(\d{4}_\d{2})_(regular|plus)$/.exec(payload);

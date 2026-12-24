@@ -20,6 +20,7 @@ import * as autopilotFeature from './features/autopilot';
 import * as commonFeature from './features/common';
 import * as invitationsFeature from './features/invitations';
 import { getKickstarterScenes, register as registerKickstarters } from './features/kickstarters';
+import * as lairDoorFeature from './features/lair-door';
 import { dispatchNotifications, grantXp } from './features/loyalty';
 import * as loyaltyFeature from './features/loyalty';
 import * as onboardingFeature from './features/onboarding';
@@ -83,6 +84,7 @@ async function main(): Promise<void> {
     onboardingFeature.onboardingScene,
   ]);
   bot.use(combinedStage.middleware() as Parameters<typeof bot.use>[0]);
+  bot.use(lairDoorFeature.movedMiddleware());
   bot.use(router.middleware());
 
   commonFeature.register(bot);
@@ -99,6 +101,7 @@ async function main(): Promise<void> {
   // Автопилот вешает обработчики всегда (в том числе лог чата, который нужен
   // и без него), а петлю поднимает только при AUTOPILOT_ENABLED и ключе модели.
   autopilotFeature.register(bot);
+  lairDoorFeature.register(bot);
 
   // Telegraf's default handler prints unhandled errors and moves on; route
   // them through our logger instead, which is what feeds GlitchTip.

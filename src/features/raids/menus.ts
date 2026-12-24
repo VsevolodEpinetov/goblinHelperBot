@@ -160,13 +160,13 @@ export function publicRaidKeyboard(
   if (raid.status !== 'open') {
     return Markup.inlineKeyboard([]);
   }
-  // Deep link from the group card into the bot's full raid screen.
+  // Deep link from the group card into the mini app's raid screen.
   const deepLinkRow = botUsername
     ? [
         [
           Markup.button.url(
             '⚔️ Открыть в логове',
-            `https://t.me/${botUsername}?start=raid_${raid.id}`,
+            `https://t.me/${botUsername}?startapp=raid_${raid.id}`,
           ),
         ],
       ]

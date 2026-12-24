@@ -212,9 +212,8 @@ export function adminEditKeyboard(
 }
 
 /**
- * The group-promo button: a deep link that opens the bot in DM on this
- * kickstarter's card («Провести ритуал» = buy it), since purchase (scrolls /
- * stars + file delivery) only works in private chat. No button without a known
+ * The group-promo button: a deep link that opens the mini app on this
+ * kickstarter's card («Провести ритуал» = buy it). No button without a known
  * bot username (e.g. before launch).
  */
 export function kickstarterPromoKeyboard(
@@ -226,7 +225,7 @@ export function kickstarterPromoKeyboard(
     [
       Markup.button.url(
         '🔮 Провести ритуал',
-        `https://t.me/${botUsername}?start=ks_${kickstarterId}`,
+        `https://t.me/${botUsername}?startapp=ks_${kickstarterId}`,
       ),
     ],
   ]);
