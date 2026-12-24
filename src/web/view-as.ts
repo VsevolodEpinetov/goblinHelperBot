@@ -1,5 +1,5 @@
 import { db } from '../db/client';
-import { isApprovedMember } from '../shared/user-status';
+import { hasAllArchiveAccess, isApprovedMember } from '../shared/user-status';
 import { computeRank } from '../shared/xp';
 
 import { avatarUrl } from './avatars';
@@ -56,7 +56,7 @@ export function parseViewerIds(raw: string | undefined): Set<number> {
 
 export function goblinStatus(row: Pick<GoblinRow, 'roles' | 'paidTiers'>): GoblinStatus {
   if (!isApprovedMember(row.roles)) return 'outsider';
-  if (row.paidTiers.includes('plus')) return 'plus';
+  if (hasAllArchiveAccess(row.roles) || row.paidTiers.includes('plus')) return 'plus';
   if (row.paidTiers.length > 0) return 'regular';
   return 'unpaid';
 }

@@ -139,6 +139,14 @@ async function main(): Promise<void> {
 
   await bot.launch(() => {
     logger.info({ username: bot.botInfo?.username }, 'Bot online');
+    const lairUrl = process.env.WEB_APP_URL;
+    if (lairUrl) {
+      bot.telegram
+        .setChatMenuButton({
+          menuButton: { type: 'web_app', text: 'Логово', web_app: { url: lairUrl } },
+        })
+        .catch((err: unknown) => logger.warn({ err }, 'menu button was not set'));
+    }
     // Active probe AFTER launch (needs the API + botInfo): verifies the
     // configured chats/topics actually exist and the bot is admin where it
     // must be, alerting the admin chat on failures.

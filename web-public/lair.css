@@ -483,3 +483,16 @@ button.pick { display: block; width: 100%; border: 0; text-align: left; color: i
 .ks__sort button { padding: 9px 2px; }
 .ks__sort button[aria-pressed='true'] { background: var(--line-hi); color: var(--ink); }
 .kscard__blurb { margin-top: 8px; font-size: 13px; line-height: 1.4; color: var(--ink-dim); }
+
+/* Месяц не оплачен: панель на архивах, строка под шапкой на остальных вкладках. */
+.due { background: var(--line-hi); padding: 1.5px; }
+.due__in { background: linear-gradient(180deg, var(--panel-3), var(--panel)); padding: 16px 14px 14px; }
+.due__title { font-family: var(--display); font-style: italic; font-size: 24px; line-height: 1.15; }
+.due__text { margin: 6px 0 14px; color: var(--ink-dim); font-size: 15px; line-height: 1.4; }
+.due--soon { background: var(--alert); }
+.due--soon .due__text { color: var(--ink); }
+.duebar { flex: none; display: flex; align-items: center; gap: 10px; padding: 6px 8px 6px 15px; background: var(--panel-2); border-bottom: 1.5px solid var(--line-hi); font-size: 14px; }
+.duebar span { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.duebar button { flex: none; min-height: 40px; padding: 0 14px; border: 0; background: var(--go); color: #0a1003; font-family: var(--display); font-style: italic; font-size: 15px; cursor: pointer; -webkit-tap-highlight-color: transparent; }
+.duebar button:active { background: var(--go-deep); }
+.duebar--soon { border-bottom-color: var(--alert); }

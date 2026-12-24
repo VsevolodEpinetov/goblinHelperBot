@@ -9,7 +9,7 @@ import { Markup, type Context, type Scenes } from 'telegraf';
 import { featureConfig } from '../../core/config';
 import { db } from '../../db/client';
 import { canPayViaSbp } from '../../shared/achievements';
-import { currentPeriod, formatPeriod } from '../../shared/period';
+import { isHistoricalPeriod, parsePeriod } from '../../shared/period';
 import { getUserAchievements } from '../achievements/service';
 import { homeButton } from '../onboarding/menus';
 import { SBP_SCENE_ID, type SbpDraft } from '../payments';
@@ -35,7 +35,8 @@ export async function planMonthSbp(input: {
   }
   const adminChatId = featureConfig().adminNotificationsChat;
   if (!adminChatId) return { ok: false, refusal: 'not_configured' };
-  const kind = input.period === formatPeriod(currentPeriod()) ? 'sub' : 'old';
+  // Месяц вперёд стоит как текущий: втрое дороже только прошедшие.
+  const kind = isHistoricalPeriod(parsePeriod(input.period)) ? 'old' : 'sub';
   return {
     ok: true,
     draft: {

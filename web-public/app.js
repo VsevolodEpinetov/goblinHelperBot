@@ -102,7 +102,7 @@
     network: 'Нет связи с логовом. Проверь интернет и попробуй ещё раз.',
     no_session: 'Сессия истекла. Закрой мини-приложение и открой заново.',
     init_data_replayed: 'Эта попытка входа уже использована. Закрой логово и открой заново.',
-    locked: 'Откроется после оплаты архива за текущий месяц.',
+    locked: 'Логово открыто только своим.',
     already_owned: 'Это у тебя уже есть.',
     invoice_failed: 'Telegram не создал окно оплаты. Звёзды не списаны, попробуй через минуту.',
     no_month: 'Этого месяца уже нет на полке.',
@@ -266,7 +266,7 @@
         el('div', { class: 'month__name', text: month.title }),
         el('div', {
           class: 'month__meta',
-          text: month.isCurrent ? 'текущий месяц · доступ навсегда' : 'прошлый месяц',
+          text: month.isCurrent ? 'текущий месяц · доступ навсегда' : whenLabel(month),
         }),
       ]),
     ]));
@@ -276,7 +276,7 @@
         cover,
         el('div', { class: 'month__foot' }, [
           month.locked
-            ? el('span', { class: 'row__sub', text: 'откроется после оплаты текущего' })
+            ? el('span', { class: 'row__sub', text: 'только для своих' })
             : el('span', { class: 'row__sub', text: tiers.map(tierLabel).join(' · ') }),
           el('div', { style: 'margin-left:auto' }, [priceNode]),
         ]),
@@ -295,6 +295,10 @@
 
   function tierLabel(tier) {
     return tier.tier === 'plus' ? 'расширенный' : 'обычный';
+  }
+
+  function whenLabel(month) {
+    return state.shelf && month.period > state.shelf.current ? 'можно взять заранее' : 'прошлый месяц';
   }
 
   function monthRow(month) {
@@ -318,7 +322,7 @@
         el('div', { class: 'row__name', text: month.title }),
         el('div', {
           class: 'row__sub',
-          text: month.locked ? 'после оплаты текущего' : (month.tiers || []).map(tierLabel).join(' · '),
+          text: month.locked ? 'только для своих' : (month.tiers || []).map(tierLabel).join(' · '),
         }),
       ]),
       el('div', { class: 'row__right' }, [right]),
@@ -347,6 +351,8 @@
   }
 
   function hideNav() {
+    var due = document.querySelector('.duebar');
+    if (due) due.remove();
     var nav = document.querySelector('.navbar');
     if (nav) nav.remove();
     document.body.classList.remove('has-nav');
@@ -410,7 +416,7 @@
           el('div', { class: 'month__cover', style: 'height:132px' }, coverArt(releaseCovers(month)).concat([
             el('div', { class: 'month__plate' }, [
               el('div', { class: 'month__name', text: month.title }),
-              el('div', { class: 'month__meta', text: month.isCurrent ? 'текущий месяц' : 'прошлый месяц' }),
+              el('div', { class: 'month__meta', text: month.isCurrent ? 'текущий месяц' : whenLabel(month) }),
             ]),
           ])),
         ]),
@@ -1007,6 +1013,53 @@
       });
   }
 
+  // ---------- месяц не оплачен --------------------------------------------
+  // На архивах — панель, на остальных вкладках — строка под шапкой. Закрыть нельзя, уходит с оплатой.
+
+  var DUE_SOON_DAYS = 5;
+
+  function dueMonth() {
+    if (!state.me || !state.me.due || !state.shelf) return null;
+    return (state.shelf.months || []).filter(function (month) { return month.isCurrent; })[0] || null;
+  }
+
+  function dueTitle(month) {
+    var name = month.title.split(' ')[0];
+    return state.me.due.first ? 'Начни с архива за ' + name.toLowerCase() : name + ' ещё не оплачен';
+  }
+
+  function dueSoon() {
+    return !state.me.due.first && state.me.due.daysLeft <= DUE_SOON_DAYS;
+  }
+
+  function duePanel() {
+    var month = dueMonth();
+    if (!month) return null;
+    var days = state.me.due.daysLeft;
+    var text = state.me.due.first
+      ? 'Оплатишь месяц, и его канал останется у тебя навсегда.'
+      : days === 1 ? 'Сегодня последний день месяца.' : 'До конца месяца ' + count(days, ['день', 'дня', 'дней']) + '.';
+    return el('section', { class: 'due cut' + (dueSoon() ? ' due--soon' : '') }, [
+      el('div', { class: 'due__in' }, [
+        el('div', { class: 'due__title', text: dueTitle(month) }),
+        el('p', { class: 'due__text', text: text }),
+        el('button', { class: 'btn cut-s', type: 'button', text: 'Оплатить', onclick: function () { openMonth(month); } }),
+      ]),
+    ]);
+  }
+
+  function drawDueBar() {
+    var old = document.querySelector('.duebar');
+    if (old) old.remove();
+    var month = dueMonth();
+    if (!month || state.tab === 'shelf' || state.tab === 'month' || state.tab === 'view') return;
+    var bar = el('div', { class: 'duebar' + (dueSoon() ? ' duebar--soon' : '') }, [
+      el('span', { text: dueTitle(month) }),
+      el('button', { type: 'button', text: 'Оплатить', onclick: function () { openMonth(month); } }),
+    ]);
+    (document.querySelector('.viewbar') || document.querySelector('.topbar')).after(bar);
+  }
+
   function renderShelf() {
     var shelf = state.shelf;
     var months = shelf.months || [];
@@ -1017,7 +1070,7 @@
     var current = months.filter(function (m) { return m.isCurrent; });
     var past = months.filter(function (m) { return !m.isCurrent; });
 
-    var nodes = [];
+    var nodes = [duePanel()].filter(Boolean);
     current.forEach(function (month) { nodes.push(monthCard(month)); });
     // Место под рейд держим сразу, чтобы список месяцев не прыгал, когда он подгрузится.
     var raidSlot = el('div', {});
@@ -1031,7 +1084,7 @@
     if (!shelf.unlocked) {
       nodes.push(el('div', {
         class: 'hint',
-        text: 'Прошлые месяцы, кикстартеры и рейды откроются после оплаты текущего месяца.',
+        text: 'Прошлые месяцы, кикстартеры и рейды открыты только своим.',
       }));
     }
     show(el('div', { class: 'stack' }, nodes));
@@ -1545,7 +1598,7 @@
       drawKickstarters();
     }).catch(function (err) {
       var text = err && err.message === 'locked'
-        ? 'Кикстартеры откроются после оплаты текущего месяца.'
+        ? 'Кикстартеры открыты только своим.'
         : errorText(err);
       show(el('div', { class: 'stack' }, [message('Кикстартеры', text)]));
       renderNav();
@@ -1898,7 +1951,7 @@
       }
       renderRaid(raid);
     }).catch(function (err) {
-      show(el('div', { class: 'stack' }, [message('Рейды', lockedText(err, 'Рейды откроются после оплаты текущего месяца.')), backButton()]));
+      show(el('div', { class: 'stack' }, [message('Рейды', lockedText(err, 'Рейды открыты только своим.')), backButton()]));
       setBack(goShelf);
       renderNav();
     });
@@ -2014,6 +2067,7 @@
   }
 
   function renderNav() {
+    drawDueBar();
     var old = document.querySelector('.navbar');
     if (!state.me || !state.me.approved) {
       if (old) old.remove();
@@ -2022,8 +2076,7 @@
     }
 
     var ids = ['shelf', 'sheet'];
-    // Инвентарь и кикстартеры — часть логова, открываются после первой оплаты.
-    if (state.me.paidCurrent) ids.push('collections', 'bag', 'kickstarters');
+    ids.push('collections', 'bag', 'kickstarters');
     var key = ids.join(',');
 
     if (old && old.getAttribute('data-tabs') === key) {

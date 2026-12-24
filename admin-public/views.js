@@ -259,7 +259,7 @@ export const MEMBER_FILTERS = [
   ['all', 'Все', () => true],
   ['paid', 'Оплатили месяц', (member) => Boolean(member.current)],
   ['plus', 'Расширенный', (member) => member.current === 'plus'],
-  ['unpaid', 'Не оплатили', (member) => !member.current && !member.roles.includes('banned') && member.monthsCount > 0],
+  ['unpaid', 'Не оплатили', (member) => !member.current && !member.roles.some((role) => ['banned', 'admin', 'adminPlus', 'super', 'friend'].includes(role)) && member.monthsCount > 0],
   ['friends', 'Друзья', (member) => member.roles.includes('friend')],
   ['council', 'Совет', (member) => member.roles.some((role) => COUNCIL_ROLES.includes(role))],
   ['banned', 'Заблокированы', (member) => member.roles.includes('banned')],

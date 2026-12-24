@@ -37,6 +37,7 @@ import {
 } from './collections';
 import {
   currentPeriod,
+  daysLeftInMonth,
   ensureUser,
   periodTitle,
   readBag,
@@ -175,11 +176,11 @@ export function buildRoutes(
     return guarded;
   }
 
-  /** Кикстартеры и рейды — логово для своих: допущен и оплатил текущий месяц (Q32). */
+  /** Кикстартеры и рейды — логово для своих. Неоплаченный текущий месяц его не закрывает. */
   async function withMember(bearer: string | undefined): Promise<MemberGate> {
     const found = await withGoblin(bearer);
     if (!found) return { ok: false, reply: deny('no_session') };
-    if (!found.goblin.approved || !found.goblin.paidCurrent) {
+    if (!found.goblin.approved) {
       return { ok: false, reply: deny('locked', 403) };
     }
     return {
@@ -274,6 +275,11 @@ export function buildRoutes(
           username: session.username ?? null,
           approved: goblin.approved,
           paidCurrent: goblin.paidCurrent,
+          // Плашка «месяц не оплачен»: только принятым, кто за него ещё не платил.
+          due:
+            goblin.approved && !goblin.paidCurrent
+              ? { first: !goblin.everPaid, daysLeft: daysLeftInMonth() }
+              : null,
           // Чужака мини-апка отправляет в бота на обряд: имя бота у стенда и прода разное.
           botUrl: await botLink({ botToken }),
           rank: {
@@ -358,7 +364,7 @@ export function buildRoutes(
       const period = url.searchParams.get('period') ?? '';
       if (!/^\d{4}_\d{2}$/.test(period)) return { status: 400, body: { error: 'bad_period' } };
 
-      const months = await readShelf(session.userId, goblin.paidCurrent);
+      const months = await readShelf(session.userId, goblin.approved);
       const month = months.find((item) => item.period === period);
       if (!month) return { status: 404, body: { error: 'no_month' } };
       if (month.locked) return { status: 403, body: { error: 'locked' } };
@@ -417,7 +423,7 @@ export function buildRoutes(
       if (!found) return deny('no_session');
       const { session, goblin } = found;
 
-      const months = await readShelf(session.userId, goblin.paidCurrent);
+      const months = await readShelf(session.userId, goblin.approved);
       const covers = await readMonthCovers(months.map((month) => month.period));
       const shelf = months.map((month) => ({
         period: month.period,
@@ -448,8 +454,7 @@ export function buildRoutes(
       return {
         body: {
           current: currentPeriod(),
-          // Пока не оплачен текущий месяц, логово закрыто — решение Q32.
-          unlocked: goblin.paidCurrent,
+          unlocked: goblin.approved,
           months: shelf,
           fresh: await readFreshReleases({
             period: currentPeriod(),
@@ -615,7 +620,7 @@ export function buildRoutes(
       const found = await withGoblin(bearer);
       if (!found) return deny('no_session');
       // Вторая экономика открыта только своим — как и всё, кроме витрины.
-      if (!found.goblin.paidCurrent) return { status: 403, body: { error: 'locked' } };
+      if (!found.goblin.approved) return { status: 403, body: { error: 'locked' } };
 
       const [cards, bag] = await Promise.all([
         readKickstarters(found.session.userId),
@@ -664,7 +669,7 @@ export function buildRoutes(
         return { status: 400, body: { error: 'bad_request' } };
       }
 
-      const months = await readShelf(session.userId, goblin.paidCurrent);
+      const months = await readShelf(session.userId, goblin.approved);
       const month = months.find((item) => item.period === period);
       if (!month) return { status: 404, body: { error: 'no_month' } };
       if (month.locked) return { status: 403, body: { error: 'locked' } };
@@ -709,7 +714,7 @@ export function buildRoutes(
       const found = await withGoblin(bearer);
       if (!found) return deny('no_session');
       const { session, goblin } = found;
-      if (!goblin.approved || !goblin.paidCurrent) return deny('locked', 403);
+      if (!goblin.approved) return deny('locked', 403);
 
       const idRaw = readField(body, 'id');
       const kickstarterId = Number(idRaw);

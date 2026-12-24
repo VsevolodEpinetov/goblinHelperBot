@@ -1,5 +1,6 @@
 import { db } from '../db/client';
-import { isApprovedMember } from '../shared/user-status';
+import { formatPeriod, periodFromDate } from '../shared/period';
+import { hasAllArchiveAccess, isApprovedMember } from '../shared/user-status';
 import { computeRank } from '../shared/xp';
 
 import { readAvatars } from './avatars';
@@ -16,8 +17,10 @@ export type Tier = 'regular' | 'plus';
 export interface GoblinState {
   roles: string[];
   approved: boolean;
-  /** Оплатил ли текущий месяц: от этого зависит, открыто ли остальное логово. */
+  /** Оплатил ли текущий месяц. Совет и друзья логова считаются оплатившими всегда. */
   paidCurrent: boolean;
+  /** Платил ли хоть раз: новичку плашка говорит «начни», а не «пора». */
+  everPaid: boolean;
   xp: number;
   tierName: string;
   tierTitle: string;
@@ -34,14 +37,12 @@ export interface ShelfMonth {
   offered: Tier[];
   owned: Tier[];
   isCurrent: boolean;
-  /** Прошлый месяц, закрытый до оплаты текущего. */
+  /** Закрыт для чужака: принятым открыта вся полка, даже если текущий месяц не оплачен. */
   locked: boolean;
 }
 
 export function currentPeriod(now = new Date()): string {
-  const year = now.getUTCFullYear();
-  const month = String(now.getUTCMonth() + 1).padStart(2, '0');
-  return `${year}_${month}`;
+  return formatPeriod(periodFromDate(now));
 }
 
 const MONTH_NAMES = [
@@ -64,6 +65,15 @@ export function periodTitle(period: string): string {
   const index = Number(month) - 1;
   const name = MONTH_NAMES[index] ?? period;
   return `${name[0]?.toUpperCase()}${name.slice(1)} ${year}`;
+}
+
+/** Сколько дней осталось до конца месяца по Москве, считая сегодняшний. */
+export function daysLeftInMonth(now = new Date()): number {
+  const moscow = new Date(now.getTime() + 3 * 60 * 60 * 1000);
+  const lastDay = new Date(
+    Date.UTC(moscow.getUTCFullYear(), moscow.getUTCMonth() + 1, 0),
+  ).getUTCDate();
+  return lastDay - moscow.getUTCDate() + 1;
 }
 
 /** Заводит запись о госте при первом входе, чтобы остальное чтение было простым. */
@@ -93,7 +103,7 @@ export async function readGoblin(userId: number): Promise<GoblinState> {
     db('user_roles').where('user_id', userId).select('role'),
     db('user_levels').where('user_id', userId).first('total_xp'),
     db('user_achievements').where('user_id', userId).select('achievement_type'),
-    db('user_groups').where({ user_id: userId, period: currentPeriod() }).select('type'),
+    db('user_groups').where('user_id', userId).distinct('period'),
   ]);
 
   const roles = roleRows.map((row: { role: string }) => row.role);
@@ -104,7 +114,10 @@ export async function readGoblin(userId: number): Promise<GoblinState> {
   return {
     roles,
     approved: isApprovedMember(roles),
-    paidCurrent: paidRows.length > 0,
+    paidCurrent:
+      hasAllArchiveAccess(roles) ||
+      paidRows.some((row: { period: string }) => row.period === currentPeriod()),
+    everPaid: paidRows.length > 0,
     xp,
     tierName: rank.tier.name,
     tierTitle: rank.tier.displayName,
@@ -116,7 +129,7 @@ export async function readGoblin(userId: number): Promise<GoblinState> {
 }
 
 /** Витрина: месяцы, у которых заведён хотя бы один канал, свежие сверху. */
-export async function readShelf(userId: number, paidCurrent: boolean): Promise<ShelfMonth[]> {
+export async function readShelf(userId: number, approved: boolean): Promise<ShelfMonth[]> {
   const [monthRows, ownedRows] = await Promise.all([
     db('months').whereNotNull('chat_id').select('period', 'type'),
     db('user_groups').where('user_id', userId).select('period', 'type'),
@@ -145,8 +158,7 @@ export async function readShelf(userId: number, paidCurrent: boolean): Promise<S
 
   const months = [...byPeriod.values()].sort((a, b) => b.period.localeCompare(a.period));
   for (const month of months) {
-    // Прошлые месяцы открываются только после оплаты текущего — решение Q32.
-    month.locked = !month.isCurrent && !paidCurrent && month.owned.length === 0;
+    month.locked = !month.isCurrent && !approved && month.owned.length === 0;
   }
   return months;
 }

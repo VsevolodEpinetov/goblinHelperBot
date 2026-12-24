@@ -1,4 +1,5 @@
 import { db } from '../db/client';
+import { formatPeriod, periodFromDate } from '../shared/period';
 
 import { periodRange } from './collection-order';
 
@@ -21,8 +22,7 @@ interface ClosureRow {
   to_period: string | null;
 }
 
-export const currentPeriod = (now: Date = new Date()): string =>
-  `${now.getUTCFullYear()}_${String(now.getUTCMonth() + 1).padStart(2, '0')}`;
+export const currentPeriod = (now: Date = new Date()): string => formatPeriod(periodFromDate(now));
 
 /** Месяцы перерыва; открытый тянется до текущего месяца включительно. */
 export function closureMonths(closure: Closure, now: Date = new Date()): string[] {
