@@ -8,6 +8,8 @@
   var tg = window.Telegram && window.Telegram.WebApp;
   var state = { token: null, me: null, shelf: null, tab: 'shelf', raids: [], raidId: null };
 
+  var route = window.LAIR_ROUTE;
+
   var screen = document.getElementById('screen');
 
   // Пути целыми строками: сервер переписывает их на имена с хешем содержимого.
@@ -61,7 +63,9 @@
         else if (key === 'text') node.textContent = attrs[key];
         else if (key.slice(0, 2) === 'on') node.addEventListener(key.slice(2), attrs[key]);
         // false и пустые значения пропускаем: setAttribute('disabled', false) кнопку выключил бы.
-        else if (attrs[key] !== false && attrs[key] != null) node.setAttribute(key, attrs[key]);
+        else if (attrs[key] !== false && attrs[key] != null) {
+          node.setAttribute(key, tag === 'img' && key === 'src' ? route.mediaUrl(attrs[key]) : attrs[key]);
+        }
       });
     }
     (children || []).forEach(function (child) {
@@ -80,8 +84,16 @@
 
   function api(path, options) {
     var init = options || {};
-    var headers = { 'content-type': 'application/json' };
+    var headers = {};
     if (state.token) headers.authorization = 'Bearer ' + state.token;
+    if (init.method && init.method !== 'GET') return request(path, init, headers).then(unwrap);
+    return route.read(path, headers).then(function (reply) {
+      return reply || request(path, init, headers);
+    }).then(unwrap);
+  }
+
+  function request(path, init, headers) {
+    headers['content-type'] = 'application/json';
     return fetch(path, {
       method: init.method || 'GET',
       headers: headers,
@@ -90,11 +102,15 @@
       throw new Error('network');
     }).then(function (response) {
       return response.json().catch(function () { return null; }).then(function (data) {
-        if (!response.ok) throw new Error((data && data.error) || 'internal');
-        if (data === null) throw new Error('internal');
-        return data;
+        return { ok: response.ok, data: data };
       });
     });
+  }
+
+  function unwrap(reply) {
+    if (!reply.ok) throw new Error((reply.data && reply.data.error) || 'internal');
+    if (reply.data === null) throw new Error('internal');
+    return reply.data;
   }
 
   // Коды ошибок сервера — в слова. Код наружу не показываем: человеку он ничего не скажет.

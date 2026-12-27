@@ -7,6 +7,7 @@ import { db } from '../db/client';
 
 import { buildRoutes } from './api';
 import { configureAvatars } from './avatars';
+import { parseDirectOrigin } from './direct';
 import { loadBotIdentity } from './effects';
 import { startServer } from './http';
 import { parseViewerIds } from './view-as';
@@ -37,6 +38,7 @@ async function main(): Promise<void> {
     publicDir: PUBLIC_DIR,
     mediaDir: MEDIA_DIR,
     port: PORT,
+    directOrigin: parseDirectOrigin(process.env.WEB_DIRECT_ORIGIN),
     onError: (err, path) => logger.error({ err, path }, 'web: запрос упал'),
   });
 
