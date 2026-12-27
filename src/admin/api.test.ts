@@ -47,7 +47,19 @@ vi.mock('./data');
 vi.mock('./expulsions');
 vi.mock('./rosters');
 vi.mock('./titles');
-vi.mock('./agent-queue', () => ({ readAgentQueue: async () => ({ items: [] }) }));
+vi.mock('./agent-queue', () => ({
+  FEED_FILTERS: ['main', 'problems', 'all'],
+  readAgentQueue: async () => ({ items: [] }),
+  readFeed: async () => ({ items: [], more: false }),
+  readHistory: async () => ({ runs: [] }),
+}));
+vi.mock('./agent-control', () => ({
+  LANES: ['ship'],
+  RULES: ['first', 'hold'],
+  readControl: async () => ({ lanes: [] }),
+  changeControl: async () => ({ lanes: [] }),
+  setRule: async () => ({ lanes: [] }),
+}));
 vi.mock('./agent-requests', () => ({
   latestRechecks: async () => [],
   recentRechecks: async () => [],
@@ -65,6 +77,7 @@ vi.mock('./voting', () => ({
   readVoting: async () => ({ round: null }),
   addCandidate: async () => ({}),
   removeCandidate: async () => ({}),
+  setCore: async () => ({}),
   launchRound: async () => ({}),
   closeRound: async () => ({}),
   approveRound: async () => ({}),
@@ -99,6 +112,7 @@ const VOTING_ROUTES = [
   'GET /api/me',
   'GET /api/voting',
   'POST /api/voting/candidate',
+  'POST /api/voting/core',
   'POST /api/voting/launch',
   'POST /api/voting/close',
   'POST /api/voting/approve',
@@ -132,6 +146,8 @@ const ARCHIVE_ROUTES = new Set([
   'POST /api/collection/closure',
   'GET /api/journal',
   'GET /api/queue',
+  'GET /api/queue/item',
+  'GET /api/queue/feed',
   'POST /api/recheck',
   ...VOTING_ROUTES,
 ]);
@@ -213,12 +229,11 @@ describe('ведущий опросов', () => {
     ).toBeNull();
   });
 
-  it.each(POLL_ACTIONS)('%s без роли adminPolls запрещён даже совету', async (route) => {
+  it.each(POLL_ACTIONS)('%s открыт совету и без роли adminPolls', async (route) => {
     roles.current = ['super'];
-    const err = await failure(
-      call(route, { body: { period: '2026_12', name: 'X', on: true, winners: [] } }),
-    );
-    expect(err).toMatchObject({ status: 403, code: 'polls_only' });
+    expect(
+      await failure(call(route, { body: { period: '2026_12', name: 'X', on: true, winners: [] } })),
+    ).toBeNull();
   });
 });
 

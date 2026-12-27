@@ -820,16 +820,197 @@ label.ops-btn {
 
 /* «Очередь»: что агент делает сейчас, очередь сборки и куда уходит время. */
 .queue-page {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 24px;
+  max-width: 1120px;
   padding: 16px 24px 32px;
+}
+.queue-page > .ops-seg,
+.queue-page > .ops-btn {
+  align-self: flex-start;
 }
 .queue-now {
   display: flex;
   flex-direction: column;
-  gap: 8px;
-  padding: 14px 16px;
+  gap: 12px;
+  padding: 16px;
   border: 1px solid var(--line);
   border-radius: 10px;
   background: var(--surface);
+}
+.queue-now-head {
+  display: flex;
+  align-items: flex-start;
+  gap: 16px;
+}
+.queue-now p {
+  margin: 4px 0 0;
+}
+.queue-title {
+  margin: 0;
+  font-size: 18px;
+  line-height: 1.3;
+}
+.queue-title .ops-status {
+  white-space: normal;
+  font-weight: 600;
+}
+.queue-title .ops-status > i {
+  font-size: 18px;
+}
+.queue-thread {
+  display: grid;
+  grid-template-columns: 120px minmax(0, 1fr);
+  gap: 16px;
+  padding: 12px 0;
+  border-top: 1px solid var(--line2);
+}
+.queue-thread:last-child {
+  padding-bottom: 0;
+}
+.queue-thread.is-idle {
+  align-items: center;
+}
+.queue-thread-work {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.queue-thread-title {
+  padding: 0;
+  border: 0;
+  background: none;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.queue-thread-title .ops-status {
+  white-space: normal;
+  font-weight: 600;
+}
+@media (max-width: 640px) {
+  .queue-thread {
+    grid-template-columns: 84px minmax(0, 1fr);
+    gap: 12px;
+  }
+}
+.queue-boot {
+  display: flex;
+  gap: 8px;
+  padding-top: 12px;
+  border-top: 1px solid var(--line2);
+}
+.queue-chain {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 8px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.queue-chain li {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  gap: 0 6px;
+  align-items: center;
+  color: var(--text2);
+}
+.queue-chain li > .t3 {
+  grid-column: 2;
+  min-height: 1.4em;
+}
+.queue-chain .is-done > i {
+  color: var(--ok);
+}
+.queue-chain .is-now {
+  color: var(--accent);
+  font-weight: 600;
+}
+.queue-chain .is-cut > i {
+  color: var(--warn);
+}
+.queue-chain .is-failed > i {
+  color: var(--danger);
+}
+.queue-beside {
+  width: 64px;
+  font-size: 11px;
+  line-height: 1.2;
+}
+.queue-lane-actions {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 6px;
+}
+.queue-switch {
+  all: unset;
+  box-sizing: border-box;
+  width: 32px;
+  height: 18px;
+  margin-left: 6px;
+  padding: 2px;
+  border-radius: 9px;
+  background: var(--btn-line);
+  cursor: pointer;
+}
+.queue-switch > span {
+  display: block;
+  width: 14px;
+  height: 14px;
+  border-radius: 50%;
+  background: var(--surface);
+  transition: transform 0.15s;
+}
+.queue-switch[aria-checked='true'] {
+  background: var(--accent);
+}
+.queue-switch[aria-checked='true'] > span {
+  transform: translateX(14px);
+}
+.queue-switch:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+.queue-runs {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.queue-log {
+  max-height: 320px;
+  margin: 8px 0 0;
+  padding: 10px;
+  overflow: auto;
+  border-radius: 6px;
+  background: var(--panel);
+  font-size: 12px;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.queue-page summary,
+.ops-drawer summary {
+  cursor: pointer;
+}
+.queue-link {
+  color: var(--text2);
+}
+.queue-link:hover {
+  color: var(--accent);
+}
+.cols-parts {
+  --cols: minmax(220px, 1fr) minmax(260px, 1.6fr);
+}
+.cols-lanes {
+  --cols: 20px minmax(240px, 1fr) auto;
+}
+.cols-feed {
+  --cols: 50px minmax(260px, 1.6fr) minmax(160px, 1fr);
 }
 .queue-bar {
   display: block;
@@ -853,7 +1034,7 @@ label.ops-btn {
   flex: 1;
 }
 .cols-queue {
-  --cols: 120px minmax(160px, 1.4fr) 90px 90px 150px 120px;
+  --cols: minmax(200px, 1.6fr) 130px 80px 210px 110px;
 }
 .cols-queue-stats {
   --cols: minmax(140px, 1fr) 80px 110px minmax(160px, 1.2fr) 110px;
@@ -911,7 +1092,46 @@ label.ops-btn {
   max-width: 420px;
 }
 .cols-voting-candidates {
-  --cols: minmax(200px, 1.4fr) 140px minmax(160px, 1fr) 90px;
+  --cols: minmax(180px, 1.3fr) 120px minmax(170px, 1fr) minmax(150px, 1fr) 170px;
+}
+.cols-voting-core {
+  --cols: minmax(180px, 1.3fr) 130px minmax(190px, 1fr) minmax(150px, 1fr) 140px;
+}
+.cols-voting-suggest {
+  --cols: minmax(180px, 1.3fr) minmax(190px, 1fr) minmax(150px, 1fr) 100px;
+}
+/* В ячейках голосований подпись всегда второй строкой, даже если первая короткая. */
+.voting-page .ops-cell {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+}
+/* Предпросмотр опросов: части по девять студий, ядро — в рамке. */
+.voting-ballots {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.voting-ballot {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.voting-ballot__names {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.voting-ballot__name {
+  padding: 2px 8px;
+  border-radius: var(--r);
+  background: var(--seg);
+  color: var(--text2);
+  font-size: 13px;
+}
+.voting-ballot__name.is-core {
+  box-shadow: inset 0 0 0 1px var(--accent);
+  color: var(--text);
 }
 .cols-voting-tally {
   --cols: 40px minmax(200px, 1.4fr) 80px minmax(160px, 1fr);

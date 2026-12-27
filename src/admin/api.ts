@@ -15,7 +15,8 @@ import {
   setMonth,
   setRole,
 } from './actions';
-import { readAgentQueue } from './agent-queue';
+import { changeControl, LANES, readControl, RULES, setRule } from './agent-control';
+import { FEED_FILTERS, readAgentQueue, readFeed, readHistory } from './agent-queue';
 import { latestRechecks, recentRechecks, requestRecheck } from './agent-requests';
 import {
   accessFor,
@@ -92,6 +93,7 @@ import {
   closeRound,
   launchRound,
   readVoting,
+  setCore,
   removeCandidate,
 } from './voting';
 
@@ -141,7 +143,11 @@ const voting = allow(['council', 'archive', 'polls']);
 
 function requirePolls(viewer: Viewer): void {
   if (!viewer.runsPolls) {
-    throw new HttpError(403, 'polls_only', 'Это делает ведущий опросов — нужна роль adminPolls');
+    throw new HttpError(
+      403,
+      'polls_only',
+      'Это делает совет или ведущий опросов — нужна роль super или adminPolls',
+    );
   }
 }
 
@@ -492,8 +498,61 @@ export function buildRoutes(): Record<string, Handler> {
     }),
 
     'GET /api/queue': archive(async () => {
-      const [queue, rechecks] = await Promise.all([readAgentQueue(), recentRechecks()]);
-      return { body: { ...queue, rechecks } };
+      const [queue, rechecks, control] = await Promise.all([
+        readAgentQueue(),
+        recentRechecks(),
+        readControl(),
+      ]);
+      return { body: { ...queue, rechecks, control } };
+    }),
+
+    'GET /api/queue/item': archive(async (ctx) => {
+      const input = parse(
+        z.object({ period: PERIOD, studio: z.string().min(1).max(200) }),
+        Object.fromEntries(ctx.url.searchParams),
+      );
+      return { body: await readHistory(input) };
+    }),
+
+    'GET /api/queue/feed': archive(async (ctx) => {
+      const input = parse(
+        z.object({
+          filter: z.enum(FEED_FILTERS).default('main'),
+          before: z.string().datetime().optional(),
+        }),
+        Object.fromEntries(ctx.url.searchParams),
+      );
+      return { body: await readFeed(input) };
+    }),
+
+    'POST /api/queue/control': council(async (ctx, viewer) => {
+      const change = parse(
+        z
+          .object({
+            paused: z.boolean().optional(),
+            lanes: z
+              .array(z.object({ key: z.enum(LANES), on: z.boolean() }))
+              .length(LANES.length)
+              .optional(),
+            runNow: z.enum(LANES).nullish(),
+          })
+          .strict(),
+        ctx.body,
+      );
+      return { body: await changeControl({ actorId: viewer.userId, ...change }) };
+    }),
+
+    'POST /api/queue/rule': council(async (ctx, viewer) => {
+      const change = parse(
+        z.object({
+          period: PERIOD,
+          studio: z.string().min(1).max(200),
+          rule: z.enum(RULES).nullable(),
+          retry: z.boolean().optional(),
+        }),
+        ctx.body,
+      );
+      return { body: await setRule({ actorId: viewer.userId, ...change }) };
     }),
 
     'POST /api/recheck': archive(async (ctx, viewer) => {
@@ -761,6 +820,15 @@ export function buildRoutes(): Record<string, Handler> {
       );
       const input = { actorId: viewer.userId, name: body.name, period: body.period };
       return { body: body.on ? await addCandidate(input) : await removeCandidate(input) };
+    }),
+
+    'POST /api/voting/core': voting(async (ctx, viewer) => {
+      requirePolls(viewer);
+      const body = parse(
+        z.object({ period: PERIOD, name: z.string().trim().min(1).max(200), on: z.boolean() }),
+        ctx.body,
+      );
+      return { body: await setCore({ actorId: viewer.userId, ...body }) };
     }),
 
     'POST /api/voting/launch': voting(async (ctx, viewer) => {

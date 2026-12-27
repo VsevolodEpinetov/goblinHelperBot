@@ -450,10 +450,10 @@
       if (chosen.sbpUrl) {
         nodes.push(el('button', {
           class: 'btn btn--ghost btn--sm cut-s',
-          text: 'Перевод по СБП · ' + rubles(chosen.priceRub),
+          text: 'Перевод по СБП' + (chosen.priceRub ? ' · ' + rubles(chosen.priceRub) : ''),
           onclick: function () { openLink(chosen.sbpUrl); },
         }));
-        nodes.push(el('div', { class: 'hint', text: 'По кнопке откроется бот: он назовёт реквизиты и примет скрин перевода. Совет проверит перевод руками, и доступ откроется.' }));
+        nodes.push(el('div', { class: 'hint', text: 'По кнопке откроется бот, он примет скрин перевода. Совет проверит перевод руками, и доступ откроется.' }));
       } else if (!month.sbpAvailable) {
         nodes.push(el('div', { class: 'hint', text: 'Перевод по СБП открывает трофей «Знаток людских банков».' }));
       }
@@ -533,6 +533,19 @@
   // С этого числа студий список уже не окинуть взглядом: появляется поиск.
   var SEARCH_FROM = 12;
 
+  function plainName(text) {
+    return text.toLowerCase().replace(/[^a-z0-9а-яё]/g, '');
+  }
+
+  // Знаки, пробелы и «The» в начале не мешают: «the dtl» находит то же, что «DTL». Правило общее с админкой (format.js, searchHit).
+  function searchHit(texts, query) {
+    var needle = query.trim().toLowerCase().replace(/^the\s+/, '');
+    var squeezed = plainName(needle);
+    return !needle || texts.some(function (text) {
+      return text && (text.toLowerCase().indexOf(needle) !== -1 || (squeezed.length >= 5 && plainName(text).indexOf(squeezed) !== -1));
+    });
+  }
+
   // Поиск по студии и паку: в месяце бывает под две сотни релизов.
   function releaseSearch(cards) {
     var empty = el('div', { class: 'hint', text: 'Такой студии в этом месяце нет.', hidden: '' });
@@ -543,7 +556,7 @@
         var query = input.value.trim().toLowerCase();
         var shown = 0;
         cards.forEach(function (card) {
-          var match = card.hay.indexOf(query) !== -1;
+          var match = searchHit(card.names, query);
           card.node.hidden = !match;
           if (match) shown += 1;
         });
@@ -559,7 +572,7 @@
     if (releases.length === 0) return null;
     var models = releases.reduce(function (sum, release) { return sum + release.models; }, 0);
     var cards = releases.map(function (release) {
-      return { hay: (release.studio + ' ' + (release.pack || '')).toLowerCase(), node: releaseCard(release) };
+      return { names: [release.studio, release.pack].concat(release.also || []), node: releaseCard(release) };
     });
     return el('div', { class: 'stack' }, [
       el('div', { class: 'tape' }),
@@ -612,7 +625,7 @@
     else window.open(url, '_blank');
   }
 
-  // Поле поиска над списком карточек: card = { hay, node }.
+  // Поле поиска над списком карточек: card = { names, node }.
   function listSearch(cards, options) {
     var empty = el('div', { class: 'hint', text: options.empty, hidden: '' });
     var input = el('input', {
@@ -622,7 +635,7 @@
         var query = input.value.trim().toLowerCase();
         var shown = 0;
         cards.forEach(function (card) {
-          var match = card.hay.indexOf(query) !== -1;
+          var match = searchHit(card.names, query);
           card.node.hidden = !match;
           if (match) shown += 1;
         });
@@ -647,7 +660,7 @@
               el('div', { class: 'row__sub', text: [count(collection.releases, RELEASES), collection.years, collection.price ? stars(collection.price) : null, collection.priceRub ? rubles(collection.priceRub) : null].filter(Boolean).join(' · ') }),
             ]),
           ]);
-          return { hay: collection.studio.toLowerCase(), node: node };
+          return { names: [collection.studio].concat(collection.also || []), node: node };
         });
         show(el('div', { class: 'stack' }, [
           el('div', { class: 'panel__head', style: 'padding:0 2px' }, [
@@ -818,7 +831,7 @@
         last = { title: title, head: el('div', { class: 'collection__year', text: title }), cards: [] };
         groups.push(last);
       }
-      last.cards.push({ hay: ((entry.pack || '') + ' ' + (entry.month || '')).toLowerCase(), node: collectionEntry(entry) });
+      last.cards.push({ names: [entry.pack, entry.month], node: collectionEntry(entry) });
     });
     var cards = groups.reduce(function (all, group) { return all.concat(group.cards); }, []);
     var nodes = [

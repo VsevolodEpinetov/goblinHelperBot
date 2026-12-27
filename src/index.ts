@@ -21,12 +21,14 @@ import * as commonFeature from './features/common';
 import * as duesFeature from './features/dues';
 import * as invitationsFeature from './features/invitations';
 import { getKickstarterScenes, register as registerKickstarters } from './features/kickstarters';
+import { createKickstarterImportMiddleware } from './features/kickstarters/import';
 import * as lairDoorFeature from './features/lair-door';
 import { dispatchNotifications, grantXp } from './features/loyalty';
 import * as loyaltyFeature from './features/loyalty';
 import * as onboardingFeature from './features/onboarding';
 import * as paymentsFeature from './features/payments';
 import * as pollsFeature from './features/polls';
+import * as votingAutoclose from './features/polls/autoclose';
 import * as promoFeature from './features/promo';
 import { createRaidStage, register as registerRaids } from './features/raids';
 import * as subscriptionsFeature from './features/subscriptions';
@@ -54,6 +56,10 @@ async function main(): Promise<void> {
 
   bot.use(errorMiddleware);
   bot.use(loggerMiddleware);
+  if (fc.ksImporterIds.length > 0) {
+    bot.use(createKickstarterImportMiddleware(fc.ksImporterIds));
+    logger.info(`feature: kickstarter import: ON (importers ${fc.ksImporterIds.join(',')})`);
+  }
   bot.use(sessionMiddleware);
   // Banned/tracker/RBAC must run BEFORE the scene stage so:
   // (1) banned users with an active scene can't keep operating inside it,
@@ -117,6 +123,7 @@ async function main(): Promise<void> {
     logger.info({ signal }, 'Stopping bot');
     autopilotFeature.stop();
     duesFeature.stop();
+    votingAutoclose.stop();
     try {
       bot.stop(signal);
     } catch {
@@ -158,6 +165,7 @@ async function main(): Promise<void> {
     // Петля автопилота стартует после launch: ей нужен живой telegram-клиент.
     autopilotFeature.start(bot);
     duesFeature.start(bot);
+    votingAutoclose.start(bot);
     const botId = bot.botInfo?.id;
     if (botId) {
       void reportConfigHealthOnBoot(bot.telegram, fc, botId).catch((err) =>

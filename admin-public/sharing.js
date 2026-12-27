@@ -1,6 +1,6 @@
 import { classes, html, icon, number, patch } from './ops.js';
 import { get } from './api.js';
-import { capital, params, periodLabel } from './format.js';
+import { capital, params, periodLabel, searchHit } from './format.js';
 
 /**
  * Раздел «Шеринг»: что есть в источниках по студиям и месяцам и что из этого уже в логове.
@@ -134,7 +134,7 @@ function prepare(snapshot) {
     return {
       name: studio.name,
       variants: studio.variants,
-      hay: [studio.name, ...studio.variants].join(' ').toLowerCase(),
+      names: [studio.name, ...studio.variants, ...(studio.known ?? [])],
       cells: periods.map((period) => ({
         period,
         column: monthIndex.get(period),
@@ -219,7 +219,7 @@ function visibleRows(data, filter) {
   const columns = new Map(visibleMonths(data, filter).map((period, index) => [period, index]));
   const rows = [];
   for (const studio of data.studios) {
-    if (filter.search && !studio.hay.includes(filter.search)) continue;
+    if (!searchHit(studio.names, filter.search)) continue;
     // Разовая студия — та, у которой за всю историю один месяц.
     if (filter.skipSingles && studio.cells.length <= 1) continue;
     const cells = [];

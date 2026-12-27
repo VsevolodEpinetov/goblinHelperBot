@@ -11,15 +11,20 @@ import type { SubscriptionTier } from './repo';
 import { subscriptionsCallback } from './schemas';
 
 /** «(СБП)» button label, with the RUB price when env-configured. */
-function sbpLabel(tier: SubscriptionTier, kind: 'sub' | 'old'): string {
+function sbpLabel(input: {
+  tier: SubscriptionTier;
+  kind: 'sub' | 'old';
+  yearsOfService: boolean;
+}): string {
+  const { tier } = input;
   const name = tier === 'plus' ? '💎 Расширенный' : '🪙 Обычный';
-  const amount = sbpAmountRub({ tier, kind });
+  const amount = sbpAmountRub(input);
   return amount ? `${name} (СБП) — ${formatPrice(amount, 'RUB')}` : `${name} (СБП)`;
 }
 
 export function buyKeyboard(
   period: Period,
-  sbpAllowed: boolean,
+  sbp: { yearsOfService: boolean } | null,
   prices: { regular: number; plus: number },
 ): ReturnType<typeof Markup.inlineKeyboard> {
   const rows: ReturnType<typeof Markup.button.callback>[][] = [
@@ -44,10 +49,10 @@ export function buyKeyboard(
       ),
     ],
   ];
-  if (sbpAllowed) {
+  if (sbp) {
     rows.push([
       Markup.button.callback(
-        sbpLabel('regular', 'sub'),
+        sbpLabel({ tier: 'regular', kind: 'sub', ...sbp }),
         router.encode(subscriptionsCallback, {
           a: 'subSbp',
           year: period.year,
@@ -56,7 +61,7 @@ export function buyKeyboard(
         }),
       ),
       Markup.button.callback(
-        sbpLabel('plus', 'sub'),
+        sbpLabel({ tier: 'plus', kind: 'sub', ...sbp }),
         router.encode(subscriptionsCallback, {
           a: 'subSbp',
           year: period.year,
@@ -149,7 +154,7 @@ export function oldMonthsListKeyboard(
 export function oldMonthTierKeyboard(
   period: Period,
   offers: ReadonlyArray<{ tier: SubscriptionTier; price: number }>,
-  sbpAllowed: boolean,
+  sbp: { yearsOfService: boolean } | null,
 ): ReturnType<typeof Markup.inlineKeyboard> {
   const label = (tier: SubscriptionTier): string =>
     tier === 'plus' ? '💎 Расширенный' : '🪙 Обычный';
@@ -166,10 +171,10 @@ export function oldMonthTierKeyboard(
         }),
       ),
     ];
-    if (sbpAllowed) {
+    if (sbp) {
       row.push(
         Markup.button.callback(
-          sbpLabel(o.tier, 'old'),
+          sbpLabel({ tier: o.tier, kind: 'old', ...sbp }),
           router.encode(subscriptionsCallback, {
             a: 'subSbp',
             year: period.year,

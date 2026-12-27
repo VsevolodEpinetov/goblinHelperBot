@@ -41,8 +41,9 @@ export function accessFor(roles: readonly string[]): Access | null {
   return roles.includes('adminPolls') ? 'polls' : null;
 }
 
-/** Запускать, закрывать и утверждать голосование может только ведущий опросов, даже из совета. */
-export const runsPolls = (roles: readonly string[]): boolean => roles.includes('adminPolls');
+/** Запускать, закрывать и утверждать голосование может совет и ведущий опросов. */
+export const runsPolls = (roles: readonly string[]): boolean =>
+  roles.includes('super') || roles.includes('adminPolls');
 
 export async function createLoginToken(userId: number): Promise<string> {
   const token = randomBytes(32).toString('base64url');

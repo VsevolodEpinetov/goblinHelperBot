@@ -2,6 +2,7 @@ import { featureConfig } from '../core/config';
 import { db } from '../db/client';
 import { ACHIEVEMENTS, isKnownAchievement } from '../shared/achievements';
 import { currentPeriod, formatPeriod } from '../shared/period';
+import { otherSpellings } from '../shared/studio-key';
 import { computeRank } from '../shared/xp';
 import { groupMessageUrl } from '../web/data';
 
@@ -472,6 +473,8 @@ export interface ReleaseItem {
   id: number;
   period: string;
   studio: string;
+  /** Другие написания студии — для поиска. */
+  also: string[];
   pack: string | null;
   /** Имя файла в каталоге медиа. */
   cover: string | null;
@@ -525,6 +528,7 @@ const releaseItem = (row: ReleaseDbRow): ReleaseItem => ({
   id: Number(row.id),
   period: row.period,
   studio: row.studio,
+  also: otherSpellings(row.studio),
   pack: row.pack,
   cover: row.cover,
   models: Number(row.models),

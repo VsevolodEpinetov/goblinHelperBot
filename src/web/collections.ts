@@ -11,6 +11,7 @@ import {
   type SaleCollection,
 } from '../features/collections/access';
 import { escapeHtml, formatUserDisplay } from '../shared/format';
+import { otherSpellings } from '../shared/studio-key';
 
 import { groupMessageUrl, periodTitle } from './data';
 import { createInvoiceLink } from './invoice-link';
@@ -24,6 +25,8 @@ import { createInvoiceLink } from './invoice-link';
 export interface CollectionTile {
   id: number;
   studio: string;
+  /** Другие написания студии — для поиска. */
+  also: string[];
   cover: string | null;
   releases: number;
   /** Годы первого и последнего релиза — подпись «2021–2026». */
@@ -106,12 +109,13 @@ export async function listCollectionTiles(input: { sbp: boolean }): Promise<Coll
   const collections: Array<{
     id: number;
     studio: string;
+    aliases: string[];
     price_stars: number | null;
     price_rub: number | null;
   }> = await db('collections')
     .where('listed', true)
     .whereNotNull('chat_id')
-    .select('id', 'studio', 'price_stars', 'price_rub')
+    .select('id', 'studio', 'aliases', 'price_stars', 'price_rub')
     .orderBy('studio');
   if (collections.length === 0) return [];
   const items: ItemRow[] = await db('collection_items')
@@ -131,6 +135,7 @@ export async function listCollectionTiles(input: { sbp: boolean }): Promise<Coll
       {
         id: collection.id,
         studio: collection.studio,
+        also: [...new Set([...otherSpellings(collection.studio), ...collection.aliases])],
         cover: mediaUrl(latest?.cover ?? null),
         releases: own.length,
         years: yearsLabel(own.map((item) => item.period)),

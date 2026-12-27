@@ -119,12 +119,20 @@ const FeatureConfigSchema = z.object({
   KICKSTARTERS_TOPIC_ID: topicId,
   RPG_TOPIC_ID: topicId,
   POLLS_TOPIC_ID: topicId,
+  POLLS_RESULTS_TOPIC_ID: topicId,
   REGULAR_PRICE: z.preprocess(emptyToUndef, z.coerce.number().int().positive().default(350)),
   PLUS_PRICE: z.preprocess(emptyToUndef, z.coerce.number().int().positive().default(1000)),
   SBP_PRICE_REGULAR_RUB: lenientPositiveInt,
   SBP_PRICE_PLUS_RUB: lenientPositiveInt,
   SBP_REQUISITES: z.preprocess(emptyToUndef, z.string().optional()),
   TEST_USER_ID: lenientPositiveInt,
+  KS_IMPORTER_IDS: z.preprocess(
+    emptyToUndef,
+    z
+      .string()
+      .regex(/^\d+(,\d+)*$/, 'comma-separated Telegram user ids')
+      .optional(),
+  ),
 });
 
 export interface FeatureConfig {
@@ -138,12 +146,16 @@ export interface FeatureConfig {
   rpgTopicId: number | undefined;
   /** The topic where studio voting polls are posted on launch. */
   pollsTopicId: number | undefined;
+  /** Closed topic with past voting results; unset — results go to the polls topic. */
+  pollsResultsTopicId: number | undefined;
   regularPrice: number;
   plusPrice: number;
   sbpPriceRegularRub: number | undefined;
   sbpPricePlusRub: number | undefined;
   sbpRequisites: string | undefined;
   testUserId: number | undefined;
+  /** Accounts whose DM batches the bot turns into kickstarters silently (features/kickstarters/import.ts). */
+  ksImporterIds: number[];
 }
 
 export function featureConfig(
@@ -157,12 +169,14 @@ export function featureConfig(
     kickstartersTopicId: p.KICKSTARTERS_TOPIC_ID,
     rpgTopicId: p.RPG_TOPIC_ID,
     pollsTopicId: p.POLLS_TOPIC_ID,
+    pollsResultsTopicId: p.POLLS_RESULTS_TOPIC_ID,
     regularPrice: p.REGULAR_PRICE,
     plusPrice: p.PLUS_PRICE,
     sbpPriceRegularRub: p.SBP_PRICE_REGULAR_RUB,
     sbpPricePlusRub: p.SBP_PRICE_PLUS_RUB,
     sbpRequisites: p.SBP_REQUISITES,
     testUserId: p.TEST_USER_ID,
+    ksImporterIds: p.KS_IMPORTER_IDS ? p.KS_IMPORTER_IDS.split(',').map(Number) : [],
   };
 }
 

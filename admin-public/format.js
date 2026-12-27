@@ -4,6 +4,20 @@ const MONTHS = ['январь', 'февраль', 'март', 'апрель', '�
 
 export const DATE = new Intl.DateTimeFormat('ru-RU', { day: 'numeric', month: 'long', year: 'numeric' });
 
+const plain = (text) => text.toLowerCase().replace(/[^a-z0-9а-яё]/g, '');
+
+/**
+ * Подходит ли строка под поиск. Знаки, пробелы и «The» в начале не мешают:
+ * «dragon trapper's lodge» и «the dtl» находят то же, что «Dragon Trappers Lodge» и «DTL».
+ */
+export function searchHit(texts, query) {
+  const needle = query.trim().toLowerCase().replace(/^the\s+/, '');
+  if (!needle) return true;
+  const squeezed = plain(needle);
+  // Короткое без пробелов совпало бы на стыке слов: «dtl» нашёлся бы внутри «Hand Tlaloc».
+  return texts.filter(Boolean).some((text) => text.toLowerCase().includes(needle) || (squeezed.length >= 5 && plain(text).includes(squeezed)));
+}
+
 export const params = () => new URLSearchParams(location.search);
 export const capital = (text) => text.charAt(0).toUpperCase() + text.slice(1);
 

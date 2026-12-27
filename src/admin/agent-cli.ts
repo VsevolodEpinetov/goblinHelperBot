@@ -2,15 +2,21 @@ import { z } from 'zod';
 
 import { db } from '../db/client';
 
-import { STEP_KINDS } from './agent-queue';
+import { readControl, takeRunNow } from './agent-control';
+import { EVENT_TYPES, STEP_KINDS } from './agent-queue';
 import { countFreeRechecks, finishRecheck, takeRechecks } from './agent-requests';
+import { AgentSnapshot } from './agent-status';
 
 /**
  * Вход агента в журнал шагов: события построчно в JSON, пачкой со стандартного ввода.
  *
  *   ssh <сервер> 'docker exec -i <контейнер> node dist/admin/agent-cli.js --events' < steps.jsonl
  *
+ * Снимок машины (--state) приходит так же, одним объектом JSON.
+ *
  * Повторно присланное событие пропускается по id. Старше девяноста дней — стираются.
+ *
+ * Управление: --control (пауза, порядок дел и правила, JSON) и --run-now-taken <дело>.
  *
  * Просьбы «перепроверь сейчас»: --rechecks-count (сколько свободных), --rechecks-take
  * (забрать, JSON) и --rechecks-done (отчёт пачкой JSON со стандартного ввода).
@@ -18,11 +24,12 @@ import { countFreeRechecks, finishRecheck, takeRechecks } from './agent-requests
 
 const PERIOD = z.string().regex(/^\d{4}_(0[1-9]|1[0-2])$/);
 const KEEP_DAYS = 90;
+const DETAIL_LIMIT = 8000;
 
 export const AgentEventInput = z.object({
   id: z.string().uuid(),
   at: z.string().datetime(),
-  type: z.enum(['plan', 'start', 'end', 'progress', 'wait']),
+  type: z.enum(EVENT_TYPES),
   ym: z
     .string()
     .regex(/^\d{6}$/)
@@ -34,6 +41,8 @@ export const AgentEventInput = z.object({
   done: z.number().nonnegative().nullish(),
   ok: z.boolean().nullish(),
   note: z.string().nullish(),
+  label: z.string().nullish(),
+  detail: z.string().nullish(),
   items: z
     .array(
       z.object({
@@ -76,6 +85,8 @@ export async function recordEvents(lines: string[]): Promise<{ saved: number; sk
         done: event.done === undefined || event.done === null ? null : Math.round(event.done),
         ok: event.ok ?? null,
         note: event.note ? event.note.slice(0, 250) : null,
+        label: event.label ? event.label.slice(0, 200) : null,
+        detail: event.detail ? event.detail.slice(0, DETAIL_LIMIT) : null,
         items: event.items ? JSON.stringify(event.items) : null,
       },
     ];
@@ -93,6 +104,14 @@ export async function recordEvents(lines: string[]): Promise<{ saved: number; sk
     .where('at', '<', new Date(Date.now() - KEEP_DAYS * 86400_000))
     .delete();
   return { saved, skipped };
+}
+
+export async function recordSnapshot(text: string): Promise<void> {
+  const state = AgentSnapshot.parse(JSON.parse(text));
+  await db('agent_state')
+    .insert({ host: state.host, at: new Date(state.at), state: JSON.stringify(state) })
+    .onConflict('host')
+    .merge();
 }
 
 function readStdin(): Promise<string> {
@@ -118,7 +137,18 @@ async function main(): Promise<string> {
       await finishRecheck({ id: entry.id, ok: entry.ok, note: entry.note ?? null });
     return `rechecks: closed ${done.length}`;
   }
-  if (!process.argv.includes('--events')) throw new Error('нужен режим: --events или --rechecks-*');
+  if (process.argv.includes('--control')) return JSON.stringify(await readControl());
+  const takenAt = process.argv.indexOf('--run-now-taken');
+  if (takenAt >= 0) {
+    await takeRunNow(process.argv[takenAt + 1] ?? '');
+    return 'run-now: taken';
+  }
+  if (process.argv.includes('--state')) {
+    await recordSnapshot(await readStdin());
+    return 'state: saved';
+  }
+  if (!process.argv.includes('--events'))
+    throw new Error('нужен режим: --events, --state, --control или --rechecks-*');
   const lines = (await readStdin()).split('\n').filter((line) => line.trim());
   const result = await recordEvents(lines);
   return `events: saved ${result.saved}, skipped ${result.skipped}`;

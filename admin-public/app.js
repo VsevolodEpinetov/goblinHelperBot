@@ -43,7 +43,7 @@ import {
   collectionsView,
   fromMonthInput,
 } from './collections.js';
-import { queueView } from './queue.js';
+import { queueAction, queueDrawer, queueItemPath, queuePath, queueView } from './queue.js';
 import { chosenWinners, picks, votingView } from './voting.js';
 import { RECHECK_HINT, recheckControl } from './recheck.js';
 import { deferText, duesView, switchOnQuestion } from './dues.js';
@@ -110,7 +110,7 @@ const SECTIONS = [
       { key: 'releases', label: 'Релизы', icon: 'package', archive: true },
       { key: 'sharing', label: 'Шеринг', icon: 'grid-3x3', archive: true },
       { key: 'collections', label: 'Коллекции', icon: 'archive', archive: true },
-      { key: 'queue', label: 'Очередь агента', icon: 'hourglass', archive: true },
+      { key: 'queue', label: 'Агент', icon: 'bot', archive: true },
       { key: 'voting', label: 'Голосования', icon: 'chart-column', archive: true, polls: true },
     ],
   },
@@ -244,7 +244,7 @@ function listPath(tab) {
   if (tab === 'dues') return '/api/dues';
   if (tab === 'months') return '/api/months';
   if (tab === 'releases') return '/api/releases';
-  if (tab === 'queue') return '/api/queue';
+  if (tab === 'queue') return queuePath();
   if (tab === 'voting') return `/api/voting?period=${query.get('month') ?? state.me.period}`;
   if (tab === 'collections') return '/api/collections';
   if (tab === 'journal') {
@@ -260,6 +260,7 @@ function drawerPath(tab, id) {
   if (tab === 'members') return `/api/member?id=${id}`;
   if (tab === 'releases') return `/api/release?id=${id}`;
   if (tab === 'collections') return `/api/collection?id=${id}`;
+  if (tab === 'queue') return queueItemPath(id);
   return null;
 }
 
@@ -382,8 +383,12 @@ function bodyMarkup(tab, data) {
   if (tab === 'dues') return duesView(data);
   if (tab === 'months') return monthsView(data);
   if (tab === 'releases') return releasesView(data);
-  if (tab === 'queue') return queueView(data);
-  if (tab === 'voting') return votingView(data, { runsPolls: Boolean(state.me.runsPolls) });
+  if (tab === 'queue') return queueView(data, { council: isCouncil() });
+  if (tab === 'voting')
+    return votingView(data, {
+      runsPolls: Boolean(state.me.runsPolls),
+      view: params().get('view') === 'core' ? 'core' : 'voting',
+    });
   if (tab === 'collections') return collectionsView(data);
   if (tab === 'journal')
     return journalView({
@@ -538,6 +543,17 @@ function drawerMarkup(tab, id, listData) {
     return {
       wide: tab !== 'applications',
       markup: html`<div class="ops-drawer-body">${skeleton}</div>`,
+    };
+  }
+  if (tab === 'queue') {
+    const rules = cache.get('/api/queue')?.control.rules ?? [];
+    return {
+      wide: true,
+      markup: queueDrawer(data, {
+        id,
+        council: isCouncil(),
+        rule: rules.find((entry) => `${entry.period}|${entry.studio}` === id)?.rule ?? null,
+      }),
     };
   }
   if (tab === 'releases') return { wide: true, markup: releaseDrawer(data, state.cover) };
@@ -748,6 +764,19 @@ function toast(text, level = 'ok') {
   );
   clearTimeout(toast.timer);
   if (level === 'ok') toast.timer = setTimeout(() => patch(banner, ''), 4000);
+}
+
+/** Более ранние события дописываем к показанным: фоновое обновление вернёт ленту к началу. */
+async function loadOlderFeed(button) {
+  const path = queuePath();
+  button.disabled = true;
+  const older = await get(`${path}&before=${encodeURIComponent(button.dataset.queueOlder)}`).catch(() => null);
+  if (!older) {
+    button.disabled = false;
+    return toast('Не удалось загрузить ленту', 'danger');
+  }
+  cache.set(path, { items: [...cache.get(path).items, ...older.items], more: older.more });
+  render();
 }
 
 async function mutate(control, path, payload, doneText) {
@@ -1299,7 +1328,7 @@ async function votingClick(target) {
     const data = cache.get(votingPath());
     const count = data?.candidates.length ?? 0;
     const agreed = await confirmDialog({
-      text: `Разослать опросы за ${periodLabel(period)} в общий чат? Кандидатов ${count}, опросов будет ${Math.ceil(count / 9)}. Отменить рассылку нельзя. После запуска «+» в чате копит кандидатов уже на следующее голосование.`,
+      text: `Разослать опросы за ${periodLabel(period)} в общий чат? Кандидатов ${count}, опросов ${data?.ballots.length ?? Math.ceil(count / 9)}, состав — как в предпросмотре. Отменить рассылку нельзя. После запуска новые посты в треде и «+» копят кандидатов уже на следующее голосование.`,
       confirmLabel: 'Разослать',
       cancelLabel: 'Отмена',
     });
@@ -1320,7 +1349,7 @@ async function votingClick(target) {
   if (step?.dataset.voting === 'approve') {
     const winners = chosenWinners();
     const agreed = await confirmDialog({
-      text: `Утвердить итоги? В план на ${periodLabel(period)} уйдут ${plural(winners.length, ['студия', 'студии', 'студий'])}, агент начнёт искать их в источниках в ближайший прогон.`,
+      text: `Утвердить итоги? В план на ${periodLabel(period)} уйдут ${plural(winners.length, ['студия', 'студии', 'студий'])}, агент начнёт искать их в источниках в ближайший прогон. Непрошедшие уйдут из плана, итоги бот опубликует в чате.`,
       confirmLabel: 'Утвердить',
       cancelLabel: 'Отмена',
     });
@@ -1334,6 +1363,28 @@ async function votingClick(target) {
       picks.period = null;
     }
     return;
+  }
+  const viewSwitch = target.closest('[data-voting-view]');
+  if (viewSwitch)
+    return navigate({ view: viewSwitch.dataset.votingView === 'core' ? 'core' : null });
+  const core = target.closest('[data-voting-core]');
+  if (core) {
+    const name = core.dataset.votingCore;
+    const on = core.dataset.on === 'true';
+    if (!on) {
+      const agreed = await confirmDialog({
+        text: `Убрать ${name} из ядра? Она перестанет идти в опрос каждый месяц. Вернуть можно здесь же или предложить постом в треде.`,
+        confirmLabel: 'Убрать из ядра',
+        cancelLabel: 'Отмена',
+      });
+      if (!agreed) return;
+    }
+    return mutate(
+      core,
+      '/api/voting/core',
+      { period, name, on },
+      on ? `${name} теперь в ядре` : `${name} убрана из ядра`,
+    );
   }
   const remove = target.closest('[data-voting-remove]');
   if (remove)
@@ -1400,6 +1451,8 @@ document.addEventListener('submit', (event) => {
       { period, name: value, on: true },
       `Добавлено в кандидаты: ${value}`,
     );
+  else if (form.dataset.votingForm === 'core')
+    mutate(button, '/api/voting/core', { period, name: value, on: true }, `${value} теперь в ядре`);
   else mutate(button, '/api/plan/add', { period, studio: value }, `Добавлено в план: ${value}`);
 });
 
@@ -1417,10 +1470,14 @@ document.addEventListener('click', async (event) => {
   if (!(target instanceof Element)) return;
   if (
     target.closest(
-      '[data-voting], [data-voting-remove], [data-voting-pick], [data-plan-remove], [data-plan-flawed], [data-plan-fixed]',
+      '[data-voting], [data-voting-view], [data-voting-core], [data-voting-remove], [data-voting-pick], [data-plan-remove], [data-plan-flawed], [data-plan-fixed]',
     )
   )
     return votingClick(target);
+  const queued = queueAction(target, cache.get('/api/queue')?.control);
+  if (queued) return mutate(queued.button, queued.path, queued.payload, queued.done);
+  const older = target.closest('[data-queue-older]');
+  if (older) return loadOlderFeed(older);
   const tabLink = target.closest('[data-tab], [data-tab-link]');
   if (tabLink && !event.metaKey && !event.ctrlKey) {
     event.preventDefault();

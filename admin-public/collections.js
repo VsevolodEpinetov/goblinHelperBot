@@ -1,5 +1,5 @@
 import { classes, clock, html, icon, raw } from './ops.js';
-import { capital, params, periodLabel } from './format.js';
+import { capital, params, periodLabel, searchHit } from './format.js';
 import { mediaSrc } from './cover.js';
 import { rosterPeople, rosterTitle } from './rosters.js';
 import { recheckControl } from './recheck.js';
@@ -53,7 +53,7 @@ function shown(items) {
   const filter = query.get('filter') ?? 'all';
   const text = (query.get('q') ?? '').trim().toLowerCase();
   return items.filter((collection) => {
-    if (text && !`${collection.studio} ${collection.title ?? ''} ${collection.archivist ?? ''}`.toLowerCase().includes(text)) return false;
+    if (!searchHit([...collection.names, collection.title, collection.archivist], text)) return false;
     if (filter === 'behind') return TRACKED.has(collection.status) && ['behind', 'gaps'].includes(collection.completeness.state);
     if (filter === 'queue') return collection.queued > 0 || collection.buildStatus === 'queued' || collection.buildStatus === 'building';
     if (filter === 'nochannel') return !collection.hasChannel;

@@ -12,6 +12,7 @@ import {
   params,
   periodLabel,
   rub,
+  searchHit,
   sourceLabel,
   tierLabel,
   userCell,
@@ -714,7 +715,7 @@ export function releasesView(data) {
 }
 
 const releaseMatches = (release, needle) =>
-  !needle || [release.studio, release.pack].some((text) => (text ?? '').toLowerCase().includes(needle));
+  searchHit([release.studio, release.pack, ...(release.also ?? [])], needle);
 
 /**
  * Месяцы свёрнуты, кроме последнего и тех, что раскрыли руками (`open`).
@@ -916,6 +917,8 @@ export function journalAction(entry) {
     'collection.closure_cancel': 'Убрал перерыв студии',
     'sharing.source': 'Выбрал источник для пометки',
     'collection.recheck': 'Попросил перепроверить канал коллекции',
+    'agent.control': 'Изменил работу агента',
+    'agent.rule': 'Изменил очередь агента',
     'release.recheck': 'Попросил перечитать каналы месяца',
     'access.login': 'Вошёл в админку',
   };

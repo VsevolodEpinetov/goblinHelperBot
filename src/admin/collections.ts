@@ -1,6 +1,7 @@
 import { db } from '../db/client';
 import { recordAudit } from '../features/audit';
 import { grantCollectionAccess } from '../features/collections/access';
+import { otherSpellings } from '../shared/studio-key';
 import { groupMessageUrl } from '../web/data';
 
 import { readClosures, readSkipRows, type Closure } from './collection-closures';
@@ -151,7 +152,7 @@ interface LairReleaseRow {
 
 /** Имена, под которыми релизы студии лежат в месяцах логова. */
 const namesOf = (row: CollectionRow): string[] => [
-  ...new Set([row.studio, ...row.aliases, ...row.lair_names]),
+  ...new Set([row.studio, ...row.aliases, ...row.lair_names, ...otherSpellings(row.studio)]),
 ];
 
 /** Релизы логова по всем именам сразу: одним запросом на весь список коллекций. */

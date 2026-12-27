@@ -32,10 +32,21 @@ export function sbpRequisites(): string | undefined {
 /**
  * RUB amount for an СБП purchase, mirroring the Stars rules: a current-month
  * plus on top of an owned regular costs the upgrade delta, past months cost
- * ×multiplier (no delta, like the Stars old-archive flow). Undefined until the
- * SBP_PRICE_*_RUB env vars are configured.
+ * ×multiplier (no delta, like the Stars old-archive flow), years_of_service pays
+ * half. Undefined until the SBP_PRICE_*_RUB env vars (full prices) are configured.
  */
 export function sbpAmountRub(opts: {
+  tier: 'regular' | 'plus';
+  kind: 'sub' | 'old';
+  yearsOfService: boolean;
+  upgrade?: boolean;
+}): number | undefined {
+  const base = sbpFullAmountRub(opts);
+  if (base === undefined) return undefined;
+  return finalPrice(base, { yearsOfService: opts.yearsOfService, isTestUser: false });
+}
+
+function sbpFullAmountRub(opts: {
   tier: 'regular' | 'plus';
   kind: 'sub' | 'old';
   upgrade?: boolean;

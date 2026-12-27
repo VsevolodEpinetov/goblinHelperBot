@@ -21,7 +21,7 @@ import {
   sbpAmountRub,
   upgradeBaseDelta,
 } from '../features/subscriptions/pricing';
-import { canPayViaSbp } from '../shared/achievements';
+import { canPayViaSbp, hasYearsOfService } from '../shared/achievements';
 import { TIERS } from '../shared/loyalty-config';
 import { isHistoricalPeriod, parsePeriod } from '../shared/period';
 import { computePrice } from '../shared/pricing';
@@ -95,7 +95,7 @@ const isScrollKind = (id: string): id is ScrollKind => id in SCROLLS;
  */
 
 type MemberGate =
-  | { ok: true; session: Session; staff: boolean; sbp: boolean }
+  | { ok: true; session: Session; roles: string[]; staff: boolean; sbp: boolean }
   | { ok: false; reply: JsonReply };
 
 const deny = (reason: string, status = 401): JsonReply => ({ status, body: { error: reason } });
@@ -188,6 +188,7 @@ export function buildRoutes(
     return {
       ok: true,
       session: found.session,
+      roles: found.goblin.roles,
       staff: isStaff(found.goblin.roles),
       sbp: canPayViaSbp(found.goblin.achievements),
     };
@@ -368,7 +369,7 @@ export function buildRoutes(
       const period = url.searchParams.get('period') ?? '';
       if (!/^\d{4}_\d{2}$/.test(period)) return { status: 400, body: { error: 'bad_period' } };
 
-      const months = await readShelf(session.userId, goblin.approved);
+      const months = await readShelf({ userId: session.userId, roles: goblin.roles });
       const month = months.find((item) => item.period === period);
       if (!month) return { status: 404, body: { error: 'no_month' } };
       if (month.locked) return { status: 403, body: { error: 'locked' } };
@@ -383,7 +384,12 @@ export function buildRoutes(
           const price = priceFor({ period, tier, goblin, userId: session.userId, upgrade });
           const priceRub =
             sbpAvailable && !owned
-              ? (sbpAmountRub({ tier, kind: past ? 'old' : 'sub', upgrade }) ?? null)
+              ? (sbpAmountRub({
+                  tier,
+                  kind: past ? 'old' : 'sub',
+                  upgrade,
+                  yearsOfService: hasYearsOfService(goblin.achievements),
+                }) ?? null)
               : null;
           return {
             tier,
@@ -400,9 +406,11 @@ export function buildRoutes(
             canBuy: !owned && goblin.approved,
             // Скрин перевода принимает бот: в мини-апке чата нет.
             priceRub,
-            sbpUrl: priceRub
-              ? await botLink({ botToken, start: `monsbp_${period}_${tier}` })
-              : null,
+            // Цена в рублях необязательна (SBP_PRICE_*_RUB): без неё кнопка остаётся, как в боте.
+            sbpUrl:
+              sbpAvailable && !owned
+                ? await botLink({ botToken, start: `monsbp_${period}_${tier}` })
+                : null,
           };
         }),
       );
@@ -427,7 +435,7 @@ export function buildRoutes(
       if (!found) return deny('no_session');
       const { session, goblin } = found;
 
-      const months = await readShelf(session.userId, goblin.approved);
+      const months = await readShelf({ userId: session.userId, roles: goblin.roles });
       const covers = await readMonthCovers(months.map((month) => month.period));
       const shelf = months.map((month) => ({
         period: month.period,
@@ -670,7 +678,8 @@ export function buildRoutes(
         return deny('bad_request', 400);
       }
       const userId = gate.session.userId;
-      const month = (await readShelf(userId, true)).find((item) => item.period === period);
+      const months = await readShelf({ userId, roles: gate.roles });
+      const month = months.find((item) => item.period === period);
       if (!month?.owned.includes(tier)) return deny('month_not_owned', 403);
       try {
         const key = await invitations.getOrCreateInvitationLink({ userId, period, type: tier });
@@ -708,7 +717,7 @@ export function buildRoutes(
         return { status: 400, body: { error: 'bad_request' } };
       }
 
-      const months = await readShelf(session.userId, goblin.approved);
+      const months = await readShelf({ userId: session.userId, roles: goblin.roles });
       const month = months.find((item) => item.period === period);
       if (!month) return { status: 404, body: { error: 'no_month' } };
       if (month.locked) return { status: 403, body: { error: 'locked' } };

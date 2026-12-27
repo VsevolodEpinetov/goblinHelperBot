@@ -8,7 +8,7 @@ import { Markup, type Context, type Scenes } from 'telegraf';
 
 import { featureConfig } from '../../core/config';
 import { db } from '../../db/client';
-import { canPayViaSbp } from '../../shared/achievements';
+import { canPayViaSbp, hasYearsOfService } from '../../shared/achievements';
 import { isHistoricalPeriod, parsePeriod } from '../../shared/period';
 import { getUserAchievements } from '../achievements/service';
 import { homeButton } from '../onboarding/menus';
@@ -46,6 +46,7 @@ export async function planMonthSbp(input: {
       amount: sbpAmountRub({
         tier: input.tier,
         kind,
+        yearsOfService: hasYearsOfService(achievements),
         upgrade: input.tier === 'plus' && status.hasRegular,
       }),
       adminChatId,

@@ -14,6 +14,8 @@ const event = (fields: Partial<AgentEvent> & Pick<AgentEvent, 'type' | 'at'>): A
   done: null,
   ok: null,
   note: null,
+  label: null,
+  detail: null,
   items: null,
   ...fields,
 });
@@ -88,7 +90,7 @@ describe('очередь агента', () => {
     expect(queue.speeds.download).toBeCloseTo(MB, -3);
     // Осталось скачать 840 МБ по 1 МБ/с, распаковать и собрать по 1200 МБ по 10 МБ/с.
     expect(queue.current?.etaSeconds).toBeGreaterThan(840);
-    expect(queue.stale).toBe(false);
+    expect(queue.streams[0]?.stale).toBe(false);
   });
 
   it('собранный релиз ждёт решения в чате превью', () => {
@@ -148,7 +150,7 @@ describe('очередь агента', () => {
     });
   });
 
-  it('скачивание без вестей дольше двадцати минут — оборвано', () => {
+  it('скачивание без вестей дольше двадцати минут — прервано, а не «идёт»', () => {
     const events = [
       plan,
       event({
@@ -160,7 +162,11 @@ describe('очередь агента', () => {
         bytes: 1200 * MB,
       }),
     ];
-    expect(buildQueue({ events, now: at(40) }).stale).toBe(true);
+    const queue = buildQueue({ events, now: at(40) });
+    expect(queue.current).toBeNull();
+    expect(queue.items.find((item) => item.stage === 'interrupted')?.step).toBe('download');
+    // Прогресс молчит, но процесс ещё может жить: это «встало», а не «оборвалось».
+    expect(buildQueue({ events, now: at(15) }).streams[0]?.stale).toBe(true);
   });
 
   it('статистика показывает, на какой шаг ушло больше времени', () => {

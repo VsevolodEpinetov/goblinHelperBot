@@ -63,11 +63,11 @@ export async function openBuyScreen(ctx: Context): Promise<void> {
   const decision = decidePurchaseAction({ target: today, today, status });
 
   const achievements = (await getUserAchievements(ctx.from.id)).map((a) => a.type);
-  const sbpAllowed = canPayViaSbp(achievements);
   const priceOpts = {
     yearsOfService: achievements.includes('years_of_service'),
     isTestUser: isTestUser(ctx.from.id),
   };
+  const sbp = canPayViaSbp(achievements) ? { yearsOfService: priceOpts.yearsOfService } : null;
   const prices = {
     regular: finalPrice(basePrice('regular'), priceOpts),
     plus: finalPrice(basePrice('plus'), priceOpts),
@@ -93,7 +93,7 @@ export async function openBuyScreen(ctx: Context): Promise<void> {
       await editOrReply(
         ctx,
         `🪙 Месячный архив за ${period} ещё не у тебя, гоблин. Выбирай дверь — обычный или расширенный, цена на кнопке. Звёзды в казну — добыча в лапы.`,
-        buyKeyboard(today, sbpAllowed, prices),
+        buyKeyboard(today, sbp, prices),
       );
       return;
     case 'buy_old':
@@ -153,11 +153,11 @@ export async function openOldArchiveMonth(
   }
   const status = await getSubscriptionStatus(db, ctx.from.id, period);
   const achievements = (await getUserAchievements(ctx.from.id)).map((a) => a.type);
-  const sbpAllowed = canPayViaSbp(achievements);
   const priceOpts = {
     yearsOfService: achievements.includes('years_of_service'),
     isTestUser: isTestUser(ctx.from.id),
   };
+  const sbp = canPayViaSbp(achievements) ? { yearsOfService: priceOpts.yearsOfService } : null;
   const offers = status.hasPlus
     ? []
     : available
@@ -170,7 +170,7 @@ export async function openOldArchiveMonth(
   await editOrReply(
     ctx,
     `🌑 Архив за ${period} поднял. Бери обычный или расширенный — цена древности тройная, на кнопках.`,
-    oldMonthTierKeyboard(target, offers, sbpAllowed),
+    oldMonthTierKeyboard(target, offers, sbp),
   );
 }
 

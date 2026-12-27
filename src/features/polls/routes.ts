@@ -3,10 +3,18 @@ import type { Context, Telegraf } from 'telegraf';
 import { logger } from '../../core/observability';
 import { requireRoles } from '../../core/permissions';
 import { db } from '../../db/client';
+import { studioKey } from '../../shared/studio-key';
 
 import { POLLS_ROLES } from './constants';
-import { addCoreStudio, addDynamicStudio } from './repo';
+import { addCoreStudio, addDynamicStudio, listCoreStudios, listDynamicStudios } from './repo';
 import { parseStudioName, summarizePoll } from './service';
+
+/** Студия уже пойдёт в опрос: в ядре или предложена, хоть и другим написанием. */
+async function isAlreadyBallot(name: string): Promise<boolean> {
+  const key = studioKey(name);
+  const [core, proposed] = await Promise.all([listCoreStudios(db), listDynamicStudios(db)]);
+  return [...core, ...proposed].some((row) => studioKey(row.name) === key);
+}
 
 async function ephemeralReply(ctx: Context, text: string, ms = 5000): Promise<void> {
   const sent = await ctx.reply(text);
@@ -41,7 +49,7 @@ export function registerUserRoutes(bot: Telegraf): void {
     if (!raw) return;
     const name = parseStudioName(raw);
     if (!name) return;
-    const result = await addDynamicStudio(db, name);
+    const result = (await isAlreadyBallot(name)) ? 'duplicate' : await addDynamicStudio(db, name);
     await ephemeralReply(
       ctx,
       result === 'added' ? `Записал «${name}» в опросы` : `Студия «${name}» уже в опросах`,

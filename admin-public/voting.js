@@ -1,5 +1,5 @@
 import { classes, fullTime, html, icon, number } from './ops.js';
-import { capital, periodLabel, periodShift, plural } from './format.js';
+import { DATE, capital, periodLabel, periodShift, plural } from './format.js';
 import { loadSharing, sharing } from './sharing.js';
 
 /**
@@ -25,7 +25,7 @@ const PLAN_STATUS = {
   missing: { label: 'нет в источниках', tone: 'danger', icon: 'circle-alert' },
 };
 const ORIGIN = { vote: 'голосование', manual: 'вручную', sheet: 'из таблицы' };
-const LIST = { core: 'основной список', chat: 'из чата' };
+const ORIGIN_LABEL = { core: 'ядро', thread: 'пост в треде', plus: '«+» в чате', admin: 'админка' };
 const RECENT_MONTHS = 12;
 
 /** Выбор человека при подсчёте: берём ли студию и под каким именем она уйдёт в план. */
@@ -71,13 +71,12 @@ export function matchStudio(name) {
   return { state: 'missing' };
 }
 
+// Клетки студии в подготовленном снимке шеринга — список { period, sources } по возрастанию.
+const inSources = (cell) => Object.keys(cell.sources ?? {}).length > 0;
+
 function recentMonths(studio, period) {
-  let count = 0;
-  for (let shift = 0; shift < RECENT_MONTHS; shift += 1) {
-    const cell = studio.cells[periodShift(period, -shift)];
-    if (cell && Object.keys(cell).length) count += 1;
-  }
-  return count;
+  const recent = new Set(Array.from({ length: RECENT_MONTHS }, (slot, shift) => periodShift(period, -shift)));
+  return studio.cells.filter((cell) => recent.has(cell.period) && inSources(cell)).length;
 }
 
 function sharingBadge({ name, period }) {
@@ -89,7 +88,7 @@ function sharingBadge({ name, period }) {
   }
   const months = recentMonths(match.studio, period);
   const renamed = squash(match.studio.name) !== squash(name);
-  const last = Object.keys(match.studio.cells).sort().at(-1);
+  const last = match.studio.cells.filter(inSources).at(-1)?.period;
   // За год пусто — важнее, когда релиз был в последний раз, чем голый ноль.
   const label = months || !last ? `${months} из ${RECENT_MONTHS} мес.` : `последний релиз: ${periodLabel(last)}`;
   return html`<span class="ops-cell"><span class="${months ? 't2' : 't3'}">${label}</span>
@@ -101,14 +100,65 @@ const missingCount = (names) => names.filter((name) => matchStudio(name).state =
 const missingFirst = (names) => (left, right) =>
   Number(matchStudio(names(right)).state === 'missing') - Number(matchStudio(names(left)).state === 'missing');
 
+// --- история голосований -----------------------------------------------------------
+
+/** Студия ядра, которая проходит реже чем в половине голосований, — повод подумать. */
+const rarelyWins = (history) => Boolean(history) && history.ran >= 3 && history.won * 2 < history.ran;
+
+function historyCell(history) {
+  if (!history) return html`<span class="t3">в голосованиях не было</span>`;
+  const last = history.last;
+  const lastText = last
+    ? `${periodLabel(last.period)}: ${last.won ? 'прошла' : 'не прошла'}${last.percent !== null ? `, ${last.percent}%` : ''}`
+    : '';
+  return html`<span class="ops-cell"><span class="${history.won ? 't2' : 't3'}">прошла ${history.won} из ${history.ran}${history.percent !== null ? html` · в среднем ${history.percent}%` : ''}</span>
+    ${lastText ? html`<span class="ops-sub">${lastText}</span>` : ''}</span>`;
+}
+
+function originCell(row) {
+  return html`<span class="ops-cell"><span class="t2">${ORIGIN_LABEL[row.origin] ?? row.origin}</span>
+    ${row.link ? html`<a class="ops-sub" href="${row.link}" target="_blank" rel="noopener">${row.origin === 'core' ? 'превью' : 'пост'}</a>` : ''}</span>`;
+}
+
+/** Студии, которых нет в шеринге: агенту их взять неоткуда, выкупает владелец. */
+const notInSharing = (names) => names.filter((name) => matchStudio(name).state === 'missing');
+
 // --- блоки ------------------------------------------------------------------------
 
-function monthPicker(data) {
+function toolbar(data, view) {
+  const views = [['voting', 'Голосование'], ['core', `Ядро · ${data.core.length}`]];
   return html`<div class="ops-row voting-month">
-    <label class="ops-label" for="voting-month">Месяц</label>
-    <input id="voting-month" class="ops-input" type="month" value="${data.period.replace('_', '-')}">
-    ${data.rounds.length
-      ? html`<span class="t3">голосования: ${data.rounds.slice(0, 6).map((round) => periodLabel(round.period)).join(', ')}</span>`
+    <div class="ops-seg" role="group" aria-label="Что показать">
+      ${views.map(([key, label]) => html`<button type="button" data-voting-view="${key}" aria-pressed="${String(key === view)}">${label}</button>`)}
+    </div>
+    ${view === 'voting'
+      ? html`<label class="ops-label" for="voting-month">Месяц</label>
+        <input id="voting-month" class="ops-input" type="month" value="${data.period.replace('_', '-')}">
+        ${data.rounds.length
+          ? html`<span class="t3">голосования: ${data.rounds.slice(0, 6).map((round) => periodLabel(round.period)).join(', ')}</span>`
+          : ''}`
+      : ''}
+  </div>`;
+}
+
+/** Как уйдут опросы: части по девять студий, в том же порядке, что разошлёт запуск. */
+function ballotPreview(data) {
+  if (!data.ballots.length) return '';
+  const origins = new Map(data.candidates.map((row) => [row.name, row.origin]));
+  const missing = notInSharing(data.candidates.map((row) => row.name));
+  return html`<div class="voting-ballots">
+    ${data.ballots.map((options, index) => {
+      const studios = options.filter((option) => origins.has(option));
+      return html`<div class="voting-ballot">
+        <span class="ops-label">Часть ${index + 1} · ${plural(studios.length, ['студия', 'студии', 'студий'])}</span>
+        <div class="voting-ballot__names">${studios.map(
+          (name) => html`<span class="${classes('voting-ballot__name', origins.get(name) === 'core' && 'is-core')}">${name}</span>`,
+        )}</div>
+      </div>`;
+    })}
+    <div class="ops-hint">В каждый опрос добавится «Пустой вариант». Студии ядра отмечены рамкой.</div>
+    ${missing.length
+      ? html`<div class="ops-hint danger">${icon('circle-alert')}Нет в шеринге, выкупать самому: ${missing.join(', ')}</div>`
       : ''}
   </div>`;
 }
@@ -119,10 +169,11 @@ function roundBlock(data, runsPolls) {
   if (!round) {
     return html`<div class="voting-head">
       <div class="ops-row"><h3 class="section-title grow">${title}</h3><span class="ops-status">${icon('circle-dashed')}не запускали</span></div>
-      <div class="ops-hint">Кандидатов ${data.candidates.length}. Опросы уйдут в тему опросов общего чата, по девять студий в каждом.</div>
+      <div class="ops-hint">Кандидатов ${data.candidates.length}, опросов ${data.ballots.length}. Опросы уйдут в тему голосований общего чата, так:</div>
+      ${ballotPreview(data)}
       ${runsPolls
         ? html`<div class="ops-row"><button class="ops-btn primary" data-voting="launch" ${data.candidates.length ? '' : 'disabled'}>${icon('send')}Запустить голосование</button></div>`
-        : html`<div class="ops-hint">Запускает ведущий опросов (роль adminPolls).</div>`}
+        : html`<div class="ops-hint">Запускают совет и ведущий опросов (роль adminPolls).</div>`}
     </div>`;
   }
   const status = ROUND_STATUS[round.status];
@@ -130,21 +181,25 @@ function roundBlock(data, runsPolls) {
     `запущено ${fullTime(round.openedAt)}`,
     `проголосовало ${number(round.voters)}`,
     `опросов ${round.polls}`,
-    round.members !== null ? `участников ${number(round.members)} → победителей ${round.winners}` : null,
+    round.members !== null ? `участников ${number(round.members)}` : null,
+    `проходной порог ${round.passPercent}%`,
   ].filter(Boolean);
   const chosen = [...picks.chosen.values()].filter((pick) => pick.on).length;
   return html`<div class="voting-head">
     <div class="ops-row"><h3 class="section-title grow">${title}</h3>
       <span class="${classes('ops-status', status.tone)}">${icon(status.icon)}${status.label}</span></div>
     <div class="ops-hint">${capital(facts.join(' · '))}${round.link ? html` · <a href="${round.link}" target="_blank" rel="noopener">опросы в чате</a>` : ''}</div>
+    ${round.status === 'open'
+      ? html`<div class="ops-hint">Бот закроет голосование и утвердит итоги сам: ${fullTime(round.closesAt)}. Закрыть раньше можно кнопкой.</div>`
+      : ''}
     ${round.status === 'counting'
-      ? html`<div class="ops-hint">Галочки стоят у первых ${round.winners} по голосам: половина участников, но не меньше пятидесяти. Ничья на границе проходит целиком.</div>`
+      ? html`<div class="ops-hint">Галочки стоят у студий, набравших ${round.passPercent}% от участников чата. Остальные уйдут из плана месяца, если их ещё не залили и не добавили вручную. Без утверждения бот ${fullTime(round.closesAt)} утвердит по порогу сам.</div>`
       : ''}
     ${runsPolls && round.status === 'open' ? html`<div class="ops-row"><button class="ops-btn" data-voting="close">${icon('flag')}Закрыть голосование</button></div>` : ''}
     ${runsPolls && round.status === 'counting'
       ? html`<div class="ops-row"><button class="ops-btn primary" data-voting="approve" ${chosen ? '' : 'disabled'}>${icon('check')}Утвердить: в план ${plural(chosen, ['студия', 'студии', 'студий'])}</button></div>`
       : ''}
-    ${!runsPolls && round.status !== 'approved' ? html`<div class="ops-hint">Закрывает и утверждает ведущий опросов (роль adminPolls).</div>` : ''}
+    ${!runsPolls && round.status !== 'approved' ? html`<div class="ops-hint">Закрывают и утверждают совет и ведущий опросов (роль adminPolls).</div>` : ''}
   </div>`;
 }
 
@@ -154,6 +209,7 @@ function candidatesBlock(data, runsPolls) {
   const rows = [...data.candidates].sort(missingFirst((row) => row.name));
   return html`<div class="ops-row"><h3 class="section-title grow">Кандидаты · ${rows.length}</h3>
       ${missing ? html`<span class="ops-status danger">${icon('circle-alert')}нет в шеринге: ${missing}</span>` : ''}</div>
+    <div class="ops-hint">Студии ядра идут сами. Остальных бот берёт из постов по шаблону в теме голосований, из «+» в чате и отсюда.</div>
     ${runsPolls
       ? html`<form class="ops-row voting-add" data-voting-form="candidate">
           <input class="ops-input grow" name="name" placeholder="Студия — как её увидят в опросе" maxlength="200" autocomplete="off">
@@ -161,17 +217,21 @@ function candidatesBlock(data, runsPolls) {
       : ''}
     ${rows.length
       ? html`<div class="ops-table cols-voting-candidates">
-          <div class="ops-tr ops-thead"><span>Студия</span><span>Откуда</span><span>Шеринг</span><span></span></div>
+          <div class="ops-tr ops-thead"><span>Студия</span><span>Откуда</span><span>Голосования · ${data.historyRounds} посл.</span><span>Шеринг</span><span></span></div>
           ${rows.map(
             (row) => html`<div class="${classes('ops-tr middle', matchStudio(row.name).state === 'missing' && 'is-attn')}">
               <span class="strong ops-ellipsis">${row.name}</span>
-              <span class="t3">${LIST[row.list]}</span>
+              ${originCell(row)}
+              ${historyCell(row.history)}
               ${sharingBadge({ name: row.name, period: data.period })}
-              <span class="right">${runsPolls ? html`<button class="ops-btn ghost sm" data-voting-remove="${row.name}">Убрать</button>` : ''}</span>
+              <span class="right">${runsPolls && row.list === 'chat'
+                ? html`<button class="ops-btn ghost sm" data-voting-core="${row.name}" data-on="true">В ядро</button>
+                  <button class="ops-btn ghost sm" data-voting-remove="${row.name}">Убрать</button>`
+                : ''}</span>
             </div>`,
           )}
         </div>`
-      : html`<div class="ops-empty">${icon('inbox')}Кандидатов нет: их добавляют «+» в ответ на пост студии в чате или здесь</div>`}`;
+      : html`<div class="ops-empty">${icon('inbox')}Кандидатов нет: их предлагают постом по шаблону в теме голосований, «+» в чате или здесь</div>`}`;
 }
 
 /** При первом показе подсчёта галочки ставятся по правилу, имя для плана — из шеринга. */
@@ -253,12 +313,65 @@ function planBlock(data) {
       : ''}`;
 }
 
-export function votingView(data, { runsPolls }) {
+function coreBlock(data, runsPolls) {
+  const rows = [...data.core].sort((left, right) => Number(rarelyWins(right.history)) - Number(rarelyWins(left.history)));
+  const rare = rows.filter((row) => rarelyWins(row.history)).length;
+  return html`<div class="ops-row"><h3 class="section-title grow">Ядро голосования · ${rows.length}</h3>
+      ${rare ? html`<span class="ops-status warn">${icon('circle-alert')}редко проходят: ${rare}</span>` : ''}</div>
+    <div class="ops-hint">Студии ядра идут в опрос каждый месяц, их не нужно предлагать. История — последние ${data.historyRounds} голосований.</div>
+    ${runsPolls
+      ? html`<form class="ops-row voting-add" data-voting-form="core">
+          <input class="ops-input grow" name="name" placeholder="Студия — как её увидят в опросе" maxlength="200" autocomplete="off">
+          <button class="ops-btn">${icon('plus')}В ядро</button></form>`
+      : ''}
+    ${rows.length
+      ? html`<div class="ops-table cols-voting-core">
+          <div class="ops-tr ops-thead"><span>Студия</span><span>В ядре с</span><span>Голосования</span><span>Шеринг</span><span></span></div>
+          ${rows.map(
+            (row) => html`<div class="${classes('ops-tr middle', rarelyWins(row.history) && 'is-attn')}">
+              <div class="ops-cell"><span class="strong ops-ellipsis">${row.name}</span>
+                ${row.link ? html`<a class="ops-sub" href="${row.link}" target="_blank" rel="noopener">превью в треде</a>` : ''}</div>
+              <span class="t3">${DATE.format(new Date(row.since))}</span>
+              ${historyCell(row.history)}
+              ${sharingBadge({ name: row.name, period: data.period })}
+              <span class="right">${runsPolls ? html`<button class="ops-btn ghost sm" data-voting-core="${row.name}" data-on="false">Убрать из ядра</button>` : ''}</span>
+            </div>`,
+          )}
+        </div>`
+      : html`<div class="ops-empty">${icon('inbox')}Ядро пустое: в опрос пойдут только предложенные студии</div>`}`;
+}
+
+function suggestionsBlock(data, runsPolls) {
+  return html`<div class="ops-row"><h3 class="section-title grow">Часто проходят, но не в ядре · ${data.suggestions.length}</h3></div>
+    <div class="ops-hint">Прошли хотя бы в половине из последних ${data.historyRounds} голосований. Решать вам: часть из них может быть в ядре выкупа.</div>
+    ${data.suggestions.length
+      ? html`<div class="ops-table cols-voting-suggest">
+          <div class="ops-tr ops-thead"><span>Студия</span><span>Голосования</span><span>Шеринг</span><span></span></div>
+          ${data.suggestions.map(
+            (row) => html`<div class="ops-tr middle">
+              <span class="strong ops-ellipsis">${row.name}</span>
+              ${historyCell(row)}
+              ${sharingBadge({ name: row.name, period: data.period })}
+              <span class="right">${runsPolls ? html`<button class="ops-btn ghost sm" data-voting-core="${row.name}" data-on="true">В ядро</button>` : ''}</span>
+            </div>`,
+          )}
+        </div>`
+      : html`<div class="ops-empty">${icon('inbox')}Таких нет: всё, что стабильно проходит, уже в ядре</div>`}`;
+}
+
+export function votingView(data, { runsPolls, view = 'voting' }) {
+  if (view === 'core') {
+    return html`<div class="voting-page stack">
+      ${toolbar(data, view)}
+      <section class="voting-card">${coreBlock(data, runsPolls)}</section>
+      <section class="voting-card">${suggestionsBlock(data, runsPolls)}</section>
+    </div>`;
+  }
   const round = data.round;
   // Галочки нужны раньше шапки: кнопка утверждения в ней считает выбранных.
   if (round?.status === 'counting') syncPicks(data);
   return html`<div class="voting-page stack">
-    ${monthPicker(data)}
+    ${toolbar(data, view)}
     <section class="voting-card">${roundBlock(data, runsPolls)}</section>
     ${round && round.status !== 'approved'
       ? html`<section class="voting-card">${tallyBlock(data, runsPolls)}</section>`

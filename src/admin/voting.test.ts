@@ -4,35 +4,23 @@ vi.mock('../core/bot', () => ({ bot: { telegram: {} } }));
 vi.mock('../db/client', () => ({ db: {} }));
 vi.mock('../features/audit', () => ({ recordAudit: vi.fn() }));
 
-import { proposeWinners, tallyPolls, winnersFor } from './voting';
+import { proposeWinners, summarizeHistory, tallyPolls } from './voting';
 
-describe('число победителей', () => {
-  it('половина участников, но не меньше пятидесяти', () => {
-    expect(winnersFor(60)).toBe(50);
-    expect(winnersFor(100)).toBe(50);
-    expect(winnersFor(131)).toBe(65);
-  });
-});
-
-describe('предложенные победители', () => {
+describe('кто проходит', () => {
   const tally = [
-    { studio: 'A', votes: 9 },
-    { studio: 'B', votes: 7 },
-    { studio: 'C', votes: 7 },
-    { studio: 'D', votes: 3 },
-    { studio: 'E', votes: 0 },
+    { studio: 'A', votes: 7 },
+    { studio: 'B', votes: 6 },
+    { studio: 'C', votes: 5 },
+    { studio: 'D', votes: 0 },
   ];
 
-  it('первые N по голосам', () => {
-    expect([...proposeWinners({ tally, count: 1 })]).toEqual(['A']);
+  it('порог 8% от участников чата, процент округляется вверх, как в итогах', () => {
+    // 6 из 79 — 7,6%, в итогах это 8%; 5 из 79 — 7%.
+    expect([...proposeWinners({ tally, members: 79 })]).toEqual(['A', 'B']);
   });
 
-  it('ничья на границе пропускает всех равных', () => {
-    expect([...proposeWinners({ tally, count: 2 })].sort()).toEqual(['A', 'B', 'C']);
-  });
-
-  it('студия без голосов не проходит, даже если мест хватает', () => {
-    expect([...proposeWinners({ tally, count: 50 })].sort()).toEqual(['A', 'B', 'C', 'D']);
+  it('студия без голосов не проходит ни при каком числе участников', () => {
+    expect([...proposeWinners({ tally, members: 1 })]).toEqual(['A', 'B', 'C']);
   });
 });
 
@@ -75,5 +63,32 @@ describe('подсчёт', () => {
       answers: [{ poll_id: 'p1', user_id: '1', option_ids: [0] }],
     });
     expect(result.tally).toEqual([{ studio: 'A', votes: 12 }]);
+  });
+});
+
+describe('история голосований', () => {
+  const rows = [
+    { period: '2026_11', studio: 'RN Estudio Tribes', won: true, percent: 9 },
+    { period: '2026_10', studio: 'RNEStudio Tribes', won: true, percent: 13 },
+    { period: '2026_09', studio: 'RNEStudio Tribes', won: false, percent: null },
+    { period: '2026_11', studio: 'Comet Lord', won: false, percent: 5 },
+  ];
+
+  it('сводит написания одной студии и считает проходы', () => {
+    const summary = summarizeHistory(rows);
+    const tribes = summary.get('rnestudiotribes');
+    expect(tribes).toMatchObject({ name: 'RN Estudio Tribes', ran: 3, won: 2, percent: 11 });
+  });
+
+  it('последний результат — самый свежий месяц', () => {
+    const tribes = summarizeHistory(rows).get('rnestudiotribes');
+    expect(tribes?.last).toEqual({ period: '2026_11', won: true, percent: 9 });
+  });
+
+  it('без процентов средний — null', () => {
+    const summary = summarizeHistory([
+      { period: '2026_01', studio: 'X', won: true, percent: null },
+    ]);
+    expect(summary.get('x')?.percent).toBeNull();
   });
 });

@@ -1,5 +1,6 @@
 import { db } from '../db/client';
 import { formatPeriod, periodFromDate } from '../shared/period';
+import { otherSpellings } from '../shared/studio-key';
 import { hasAllArchiveAccess, isApprovedMember } from '../shared/user-status';
 import { computeRank } from '../shared/xp';
 
@@ -129,16 +130,35 @@ export async function readGoblin(userId: number): Promise<GoblinState> {
 }
 
 /** Витрина: месяцы, у которых заведён хотя бы один канал, свежие сверху. */
-export async function readShelf(userId: number, approved: boolean): Promise<ShelfMonth[]> {
+export async function readShelf(input: {
+  userId: number;
+  roles: readonly string[];
+}): Promise<ShelfMonth[]> {
   const [monthRows, ownedRows] = await Promise.all([
     db('months').whereNotNull('chat_id').select('period', 'type'),
-    db('user_groups').where('user_id', userId).select('period', 'type'),
+    db('user_groups').where('user_id', input.userId).select('period', 'type'),
   ]);
+  return buildShelf({ monthRows, ownedRows, roles: input.roles, now: currentPeriod() });
+}
 
+interface MonthTier {
+  period: string;
+  type: Tier;
+}
+
+export function buildShelf(input: {
+  monthRows: readonly MonthTier[];
+  ownedRows: readonly MonthTier[];
+  roles: readonly string[];
+  now: string;
+}): ShelfMonth[] {
+  const { monthRows, roles, now } = input;
+  // Совету и друзьям бот открывает все архивы по роли, записей об оплате у них нет.
+  const ownedRows = hasAllArchiveAccess(roles) ? monthRows : input.ownedRows;
+  const approved = isApprovedMember(roles);
   const byPeriod = new Map<string, ShelfMonth>();
-  const now = currentPeriod();
 
-  for (const row of monthRows as Array<{ period: string; type: Tier }>) {
+  for (const row of monthRows) {
     const entry = byPeriod.get(row.period) ?? {
       period: row.period,
       title: periodTitle(row.period),
@@ -151,7 +171,7 @@ export async function readShelf(userId: number, approved: boolean): Promise<Shel
     byPeriod.set(row.period, entry);
   }
 
-  for (const row of ownedRows as Array<{ period: string; type: Tier }>) {
+  for (const row of ownedRows) {
     const entry = byPeriod.get(row.period);
     if (entry && !entry.owned.includes(row.type)) entry.owned.push(row.type);
   }
@@ -395,6 +415,8 @@ export function groupMessageUrl(chatId: string | null, messageId: string | null)
 
 export interface ReleaseCard {
   studio: string;
+  /** Другие написания студии — для поиска. */
+  also: string[];
   pack: string | null;
   cover: string | null;
   models: number;
@@ -442,6 +464,7 @@ export async function readMonthReleases(input: {
     .orderBy(['release_id', 'ord']);
   return releases.map((row: ReleaseRow) => ({
     studio: row.studio,
+    also: otherSpellings(row.studio),
     pack: row.pack,
     cover: mediaUrl(row.cover),
     models: Number(row.models),

@@ -5,10 +5,12 @@ import { logger } from '../../core/observability';
 
 import { registerAdminRoutes } from './admin-routes';
 import { registerUserRoutes } from './routes';
+import { registerThreadRoutes } from './thread';
 
 export function register(bot: Telegraf): void {
   registerUserRoutes(bot);
   registerAdminRoutes(bot);
+  registerThreadRoutes(bot);
   // Голоса за студии месяца: Телеграм шлёт ответ на каждое изменение в неанонимном опросе,
   // который отправил этот бот. Опросы голосования шлёт админка от имени того же бота.
   bot.on('poll_answer', async (ctx) => {
